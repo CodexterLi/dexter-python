@@ -19,11 +19,10 @@
 
 ## 语言约定
 
-- 代码中的一切文本一律使用 **英文**：注释、docstring、日志消息、异常与错误消息、OpenAPI 文案（`summary=` / `description=` / `Field(description=...)`）、API 与 WebSocket 返回消息、SQL/Makefile/YAML/TOML/.env 注释。
-- 只有 `.md` 文档使用中文。
-- 例外：根目录的 `README.md` 是英文门面，中文版是 `README.zh-CN.md`，两份内容保持同步；命令、目录或对外能力变化时两份都要更新。
+- `docs/` 下的文档使用中文；`docs/` 以外一律使用 **英文**：注释、docstring、日志消息、异常与错误消息、OpenAPI 文案（`summary=` / `description=` / `Field(description=...)`）、API 与 WebSocket 返回消息、SQL/Makefile/YAML/TOML/.env 注释，以及脚本、配置、`AGENTS.md`、跟着代码放的 README（如 `deploy/README.md`、`migrations/README.md`）和提交信息。
+- 根目录的 `README.md` 为英文，`README.zh-CN.md` 是它的中文镜像，两份内容保持同步；命令、目录或对外能力变化时两份都要更新。
 - 脚手架本身的注释一律英文，已经确定：在这里改代码不用问。 <!-- scaffold-only -->
-<!-- project-only: - 注释与 docstring 的英文要求是默认值，当前状态为 **未确认**：AI 助手在本仓库首次编写业务代码前，应先询问开发者以后新写的注释用英文还是中文，确认后更新本条与根目录 `AGENTS.md` 的「注释语言确认机制」段落。选定的语言只用在之后新写的功能和业务代码里，项目建出来时带的英文注释一直保持英文、不翻译，改到那些代码时也不换语言；日志、异常消息、OpenAPI 文案等其余代码文本不随该选择变化，一律保持英文。 -->
+<!-- project-only: - 注释与 docstring 一律英文，已经确定：新写的功能和业务代码也用英文，不用问开发者。 -->
 - 路由函数 **不写 docstring**：FastAPI 本身支持用 docstring 充当 OpenAPI description，本仓库刻意收紧为「文案只写在装饰器参数」，保证单一来源、避免与 `summary` 重复。
 - 错误消息风格：短句、首字母大写、不带句号（`"Invalid API key"`）；日志消息简洁陈述（`f"User {username} logged in"`）。
 
