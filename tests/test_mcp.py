@@ -15,10 +15,10 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.api import dependencies
 from app.config.settings import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.tracing import http_telemetry
+from app.http import dependencies
 from services.auth.api.dependencies import get_auth_service, get_oauth_service
 from services.auth.api.mcp import MCP_PATH, TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS
 from services.auth.api.router import build_api_router

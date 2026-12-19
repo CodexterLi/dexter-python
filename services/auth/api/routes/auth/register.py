@@ -6,8 +6,8 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from app.api.routing import api_router
 from app.core.responses import created
+from app.http.routing import api_router
 from services.auth.api.dependencies import AuthServiceDep, CurrentUser
 from services.auth.schemas import UserCreate, UserResponse
 

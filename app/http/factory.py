@@ -14,8 +14,6 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.docs import register_api_docs
-from app.api.health import health_router
 from app.config.settings import require_secret_key, settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import logger, setup_logging
@@ -25,6 +23,8 @@ from app.core.telemetry import start_telemetry
 from app.core.tracing import TraceContextMiddleware, http_telemetry
 from app.db.postgres import close_db, get_engine
 from app.db.redis import close_redis, get_redis, init_redis
+from app.http.docs import register_api_docs
+from app.http.health import health_router
 
 # Response headers browsers let cross-origin scripts read (Access-Control-Expose-Headers).
 CORS_EXPOSE_HEADERS = [REQUEST_ID_HEADER, "Retry-After"]

@@ -4,7 +4,7 @@ Passkey sign-in endpoints
 
 from fastapi import Depends, Response
 
-from app.api.routing import api_router
+from app.http.routing import api_router
 from services.auth.api.dependencies import PasskeyServiceDep, limit_auth_requests
 from services.auth.schemas import PasskeyLoginResponse, PasskeyOptionsResponse, PasskeySignInRequest
 from services.auth.security import set_access_token_cookie, set_refresh_token_cookie

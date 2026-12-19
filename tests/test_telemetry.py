@@ -27,14 +27,14 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import QueuePool
 
-from app.api import factory as main
-from app.api import health as common_routes
-from app.api.dependencies import limit_api_requests
 from app.config.settings import Settings, settings
 from app.core import telemetry as telemetry_module
 from app.core.exceptions import register_exception_handlers
 from app.core.telemetry import METRICS_PATH, TRACES_PATH, Telemetry, otlp_endpoint
 from app.core.tracing import TRACE_HEADER, TraceContextMiddleware, get_trace_id, http_telemetry
+from app.http import factory as main
+from app.http import health as common_routes
+from app.http.dependencies import limit_api_requests
 from app.worker.queue.base import StreamConsumer, StreamMessage
 from services.auth.api.dependencies import get_auth_service
 from services.auth.main import app

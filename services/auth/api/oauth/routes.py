@@ -12,7 +12,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from fastapi import Depends, Form, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from app.api.routing import api_router
+from app.http.routing import api_router
 from services.auth.api.dependencies import AuthServiceDep, OAuthConfigDep, OAuthServiceDep, limit_auth_requests
 from services.auth.api.oauth.pages import (
     DECISION_APPROVE,

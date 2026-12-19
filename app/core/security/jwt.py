@@ -9,7 +9,7 @@ token issued by one backend can be verified by another that trusts its public ke
 
 A token also names the login session it belongs to ("sid"). The sessions live in
 the Redis every service of the deployment shares, so each one can tell whether
-the session is still alive (app.api.auth); verifiers outside it ignore the claim.
+the session is still alive (app.http.auth); verifiers outside it ignore the claim.
 """
 
 from collections.abc import Iterable, Sequence

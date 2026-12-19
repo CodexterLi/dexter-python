@@ -10,7 +10,7 @@ Split by feature:
 - passkey.py: passkey sign-in
 """
 
-from app.api.routing import api_router
+from app.http.routing import api_router
 from services.auth.api.routes.auth import login, passkey, profile, register, totp, wallet
 
 # Create the auth router

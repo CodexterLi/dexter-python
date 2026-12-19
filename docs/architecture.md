@@ -68,7 +68,7 @@ flowchart LR
 
 ```text
 app/                        共享内核：每个服务都用，不放业务，不 import services/
-├── api/                    create_api() 工厂、GET /health、当前用户（CurrentUserId）、限流依赖、路由构造、文档页
+├── http/                   每个服务共用的 HTTP 零件，不放业务路由：create_api() 工厂、GET /health、当前用户（CurrentUserId）、限流依赖、路由构造、文档页
 ├── worker/                 create_worker() 工厂、create_task_app()（Procrastinate）、Redis Streams 消费框架 queue/
 ├── core/                   横切机制：错误、限流、请求 ID、日志、链路追踪与遥测、时间；security/ 验签、密钥格式、CSRF、加密、对外抓取
 ├── db/                     PostgreSQL 与 Redis 连接；redis_keys/ 集中定义 Redis key，含登录会话的 key
@@ -140,7 +140,7 @@ flowchart TD
 | Model / Schema | 类型、字段、校验 | — | 业务流程、外部 I/O |
 
 - UseCase 按需引入：一个 service 能完成就是 `API -> Service -> Repository`；要 2 个以上 service 协作、要明确的事务边界、要并发聚合多个 I/O 或做最终一致性时，才在服务里建 `application/`。目前一个都没有。
-- 服务的 API（`main.py`、`api/`）和 worker（`worker.py`）是同级入口，互不导入；下面的层也不导入它们。内核里 `app.api` 与 `app.worker` 同样互不导入。`tests/test_architecture.py` 检查这些依赖。
+- 服务的 API（`main.py`、`api/`）和 worker（`worker.py`）是同级入口，互不导入；下面的层也不导入它们。内核里 `app.http` 与 `app.worker` 同样互不导入。`tests/test_architecture.py` 检查这些依赖。
 
 ## 5. 数据与外部依赖
 

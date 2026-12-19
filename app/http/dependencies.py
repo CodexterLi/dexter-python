@@ -2,7 +2,7 @@
 API-layer dependencies shared by every service
 
 The database session, pagination, and the rate limit every route under
-API_PREFIX is mounted with. Who the caller is: app.api.auth.
+API_PREFIX is mounted with. Who the caller is: app.http.auth.
 """
 
 import asyncio

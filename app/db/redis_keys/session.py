@@ -5,7 +5,7 @@ Key structure:
     dexter:auth:session:{session_id}       # One login session (Hash)
 
 services/auth creates, refreshes and ends sessions; every other service only
-reads whether one is still alive (app.api.auth). The index of a user's sessions
+reads whether one is still alive (app.http.auth). The index of a user's sessions
 is UserKeys.sessions (dexter:user:sessions:{user_id}).
 """
 

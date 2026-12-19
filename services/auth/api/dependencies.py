@@ -1,7 +1,7 @@
 """
 Dependencies of the authentication service's routes
 
-Who the caller is, as a full user record (the kernel's app.api.auth gives other
+Who the caller is, as a full user record (the kernel's app.http.auth gives other
 services the user ID only), the services behind the routes, and the stricter
 rate limit of the endpoints that hand out tokens.
 """
@@ -11,10 +11,10 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 
-from app.api.auth import credentials_exception, get_token
-from app.api.dependencies import DBSessionDep, rate_limit
 from app.config.settings import settings as kernel_settings
 from app.db.redis import get_redis
+from app.http.auth import credentials_exception, get_token
+from app.http.dependencies import DBSessionDep, rate_limit
 from services.auth.config import settings
 from services.auth.models.user import User
 from services.auth.services import AuthService, InvalidTokenException

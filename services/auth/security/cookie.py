@@ -1,7 +1,7 @@
 """
 The cookies a browser session keeps its tokens in
 
-Every service reads the access token from its cookie (app.api.auth); only this
+Every service reads the access token from its cookie (app.http.auth); only this
 service sets and clears them.
 """
 
@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import Response
 
-from app.api.auth import ACCESS_TOKEN_COOKIE_NAME, REFRESH_TOKEN_COOKIE_NAME
 from app.core.logging import logger
 from app.core.time import tz
+from app.http.auth import ACCESS_TOKEN_COOKIE_NAME, REFRESH_TOKEN_COOKIE_NAME
 from services.auth.config import settings
 
 

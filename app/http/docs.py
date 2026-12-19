@@ -112,7 +112,7 @@ def _with_nested(names: set[str], schemas: dict[str, Any]) -> set[str]:
 def document_omitted_fields(schema: dict[str, Any]) -> None:
     """Make response schemas say what responses do with a field that has no value.
 
-    Responses leave such a field out (app.api.routing.ContractRoute), but Pydantic
+    Responses leave such a field out (app.http.routing.ContractRoute), but Pydantic
     documents `X | None` as "X or null". For schemas used only in responses, drop the
     null alternative so the field reads as optional and never null. Schemas that
     are also accepted in requests keep it: a client may still send null there.

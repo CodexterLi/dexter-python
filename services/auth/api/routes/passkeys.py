@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import Path, status
 
-from app.api.routing import api_router
+from app.http.routing import api_router
 from services.auth.api.dependencies import CurrentUser, PasskeyServiceDep
 from services.auth.schemas import PasskeyOptionsResponse, PasskeyResponse, RegisterPasskeyRequest
 

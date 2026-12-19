@@ -53,7 +53,7 @@ return {"code": 0, "data": {...}, "msg": "ok"}
 
 ```python
 # ✅ Good - routers come from the shared factory, so every route omits fields that are None
-from app.api.routing import api_router
+from app.http.routing import api_router
 
 router = api_router()
 
@@ -128,14 +128,14 @@ OpenAPI 文案用英文，写在装饰器参数（`summary=` / `description=`）
 
 ### URL 与分页
 
-资源导向 URL，路由挂在 `/api/v1/<domain>/...`（如 `/api/v1/auth/login`），前缀是 `app/api/dependencies.py` 的 `API_PREFIX`；认证服务之外的服务，路径都在 `/api/v1/<服务名>/` 下（如 `/api/v1/example/me`），反向代理按这个前缀分流，`tests/test_architecture.py` 检查；过滤、排序用查询参数；分页用 `page`（从 1 开始）和 `page_size`（默认 20），在路由里用 `PageParamsDep`（`app/api/dependencies.py`）接收。`/health` 和 `/.well-known/jwks.json` 在根路径，不带版本前缀。API Key 管理挂在 `/api/v1/api-keys`（契约固定的路径），不放在 `/auth` 下。
+资源导向 URL，路由挂在 `/api/v1/<domain>/...`（如 `/api/v1/auth/login`），前缀是 `app/http/dependencies.py` 的 `API_PREFIX`；认证服务之外的服务，路径都在 `/api/v1/<服务名>/` 下（如 `/api/v1/example/me`），反向代理按这个前缀分流，`tests/test_architecture.py` 检查；过滤、排序用查询参数；分页用 `page`（从 1 开始）和 `page_size`（默认 20），在路由里用 `PageParamsDep`（`app/http/dependencies.py`）接收。`/health` 和 `/.well-known/jwks.json` 在根路径，不带版本前缀。API Key 管理挂在 `/api/v1/api-keys`（契约固定的路径），不放在 `/auth` 下。
 
-`GET /health` 由 `create_api()` 给每个服务装上，响应结构是共享契约的一部分：新增依赖时在 `app/api/health.py` 加探针，响应结构保持原样。
+`GET /health` 由 `create_api()` 给每个服务装上，响应结构是共享契约的一部分：新增依赖时在 `app/http/health.py` 加探针，响应结构保持原样。
 
 ### 认证与限流的接入
 
-- 新挂到 `/api/v1` 下的 router 必须带上 `API_ROUTER_OPTIONS`（`app/api/dependencies.py`）：它挂着 `api` 限流，`tests/test_rate_limit.py` 和 `tests/example/test_example.py` 检查。认证服务发令牌的接口在路由装饰器里另加 `dependencies=[Depends(limit_auth_requests)]`（`services/auth/api/dependencies.py`）。
-- 需要登录的路由用依赖认人，路由不自己验令牌：认证服务里用 `CurrentUser` 等（`services/auth/api/dependencies.py`），别的服务用内核的 `CurrentUserId`（`app/api/auth.py`，只给用户 ID）。认证服务的 service 里用 `verify_token()` 得到 `TokenClaims`。签发只走 `services/auth/security/tokens.py`，验签只走 `app/core/security/jwt.py`，PyJWT 只在这两处调用。
+- 新挂到 `/api/v1` 下的 router 必须带上 `API_ROUTER_OPTIONS`（`app/http/dependencies.py`）：它挂着 `api` 限流，`tests/test_rate_limit.py` 和 `tests/example/test_example.py` 检查。认证服务发令牌的接口在路由装饰器里另加 `dependencies=[Depends(limit_auth_requests)]`（`services/auth/api/dependencies.py`）。
+- 需要登录的路由用依赖认人，路由不自己验令牌：认证服务里用 `CurrentUser` 等（`services/auth/api/dependencies.py`），别的服务用内核的 `CurrentUserId`（`app/http/auth.py`，只给用户 ID）。认证服务的 service 里用 `verify_token()` 得到 `TokenClaims`。签发只走 `services/auth/security/tokens.py`，验签只走 `app/core/security/jwt.py`，PyJWT 只在这两处调用。
 - 新增登录方式必须走 `AuthService.start_session()` 签发令牌，不要直接调 `create_access_token()`：本服务自己签的令牌如果不指向一个存活的会话，认证时一律 401。机制见 [会话与令牌](../../features/认证/01-会话与令牌.md)。
 
 ### MCP 工具

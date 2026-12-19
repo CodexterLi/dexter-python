@@ -1,6 +1,6 @@
 # 可观测性
 
-请求 ID、链路追踪、遥测导出、日志里的 ID 字段，以及健康检查。都是内核的机制，由 `create_api()`、`create_worker()` 装在每个服务上。代码在 `app/core/request_id.py`、`app/core/tracing.py`、`app/core/telemetry.py`、`app/core/logging.py`、`app/api/health.py`。
+请求 ID、链路追踪、遥测导出、日志里的 ID 字段，以及健康检查。都是内核的机制，由 `create_api()`、`create_worker()` 装在每个服务上。代码在 `app/core/request_id.py`、`app/core/tracing.py`、`app/core/telemetry.py`、`app/core/logging.py`、`app/http/health.py`。
 
 ## 篇目
 
