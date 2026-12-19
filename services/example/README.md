@@ -1,31 +1,31 @@
 # services/example
 
-业务服务的**模板**：新业务从复制本目录开始，改名后按需增删。它建在共享内核 `app/` 上，演示一个业务服务要有的几样东西，自己不带业务。
+The **template** for a business service: a new business starts by copying this directory, renaming it and adding or removing what it needs. It is built on the shared kernel `app/` and demonstrates the few things a business service needs, with no business of its own.
 
 ```bash
 make dev SERVICE=example PORT=8100   # http://localhost:8100/docs
-make worker SERVICE=example          # 先在 .env 打开 SCHEDULER_ENABLED 或 QUEUE_WORKER_ENABLED
-docker compose --profile example up  # 容器里跑它的 API（8100 端口）和 worker；先在 .env 填 JWT_PRIVATE_KEY、JWT_PUBLIC_KEYS（make jwt-key）
+make worker SERVICE=example          # first switch on SCHEDULER_ENABLED or QUEUE_WORKER_ENABLED in .env
+docker compose --profile example up  # runs its API (port 8100) and worker in containers; first fill in JWT_PRIVATE_KEY and JWT_PUBLIC_KEYS in .env (make jwt-key)
 ```
 
-## 模板包含
+## What the template contains
 
-| 文件 | 作用 |
+| File | Role |
 | --- | --- |
-| `main.py` | API 入口：`create_api()` 建应用，挂上本服务的路由；启动检查确认有验令牌的公钥（生产环境要配 `JWT_PUBLIC_KEYS`），没有就不启动 |
-| `worker.py` | worker 入口：`create_worker("example", ...)`，一个定时任务 `example.tick`，登记消费者 |
-| `config.py` | 本服务的 Settings，环境变量前缀 `EXAMPLE_`（如 `EXAMPLE_GREETING`） |
-| `api/routes.py` | `GET /api/v1/example/me`：用内核的 `CurrentUserId` 认出登录用户 |
-| `api/websocket.py` | `/api/v1/example/ws`（回声 + 心跳）、`/api/v1/example/ws/broadcast`（广播） |
-| `consumers.py` | Redis Streams 消费者，`QUEUE_WORKER_CONSUMERS` 里写 `"example"` 时启动 |
+| `main.py` | API entry point: `create_api()` builds the application and mounts this service's routes; a startup check confirms there is a public key to verify tokens with (production needs `JWT_PUBLIC_KEYS`), and refuses to start without one |
+| `worker.py` | Worker entry point: `create_worker("example", ...)`, one scheduled job `example.tick`, registers the consumers |
+| `config.py` | This service's Settings, environment variable prefix `EXAMPLE_` (such as `EXAMPLE_GREETING`) |
+| `api/routes.py` | `GET /api/v1/example/me`: recognizes the signed-in user with the kernel's `CurrentUserId` |
+| `api/websocket.py` | `/api/v1/example/ws` (echo + heartbeat), `/api/v1/example/ws/broadcast` (broadcast) |
+| `consumers.py` | A Redis Streams consumer, started when `QUEUE_WORKER_CONSUMERS` lists `"example"` |
 
-服务完整的目录形态（`services/`、`repositories/`、`models/`、`clients/`、`migrations/` 等）见代码规范 `docs/dev/01-代码规范/02-分层与目录.md` 的「服务的目录」：**用到哪个建哪个**。
+The full directory layout of a service (`services/`, `repositories/`, `models/`, `clients/`, `migrations/`, etc.) is in the section on a service's directories in the code style guide `docs/dev/01-代码规范/02-分层与目录.md`: **create each one only when it is used**.
 
-## 复制成真实服务
+## Turning it into a real service
 
-按 `docs/dev/01-代码规范/02-分层与目录.md` 的「加一个服务」一步步做。要点：
+Follow the steps for adding a service in `docs/dev/01-代码规范/02-分层与目录.md` one by one. The main points:
 
-1. 把 `SERVICE`、路由前缀 `/api/v1/example`、任务名 `example.*`、消费者名和 `EXAMPLE_` 前缀都换成新名字。
-2. 认人只用 `CurrentUserId`，它只给用户 ID；要用户的其它信息就调认证服务的接口，封装在 `clients/auth.py`。
-3. 有表时 `models/__init__.py` 导出本服务的 `Base`，表名带服务名前缀，`pyproject.toml` 的 `version_locations` 加上本服务的迁移目录，再 `make migration SERVICE=<名字> NAME=<slug>`。
-4. 测试放 `tests/<名字>/`；`docker-compose.yaml`、`Makefile` 的 `openapi`、`deploy/` 照 example 和 auth 各加一份。
+1. Replace `SERVICE`, the route prefix `/api/v1/example`, the job names `example.*`, the consumer name and the `EXAMPLE_` prefix with the new name.
+2. Recognize users only with `CurrentUserId`, which gives only the user ID; for anything else about the user, call the auth service's API, wrapped in `clients/auth.py`.
+3. When it has tables, `models/__init__.py` exports this service's `Base`, table names start with the service name, `version_locations` in `pyproject.toml` gets this service's migration directory, and then `make migration SERVICE=<name> NAME=<slug>`.
+4. Tests go in `tests/<name>/`; `docker-compose.yaml`, the `openapi` target of the `Makefile` and `deploy/` each get an entry modeled on example and auth.

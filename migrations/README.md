@@ -1,66 +1,66 @@
 # migrations/
 
-数据库表结构只由 Alembic 管：应用启动时不建表，模型改了要写 revision。所有服务共用一个库和这一套 Alembic，每个服务的 revision 是一条单独的分支。配置在 `pyproject.toml` 的 `[tool.alembic]`（没有 `alembic.ini`），连哪个库读 `app/config/settings.py`，和各服务的 API、worker 是同一个库。
+Only Alembic manages the database schema: the application creates no tables at startup, and a model change needs a revision. All services share one database and this one Alembic setup, and each service's revisions form a branch of their own. The configuration is in `[tool.alembic]` of `pyproject.toml` (there is no `alembic.ini`); which database to connect to is read from `app/config/settings.py`, the same database the services' APIs and workers use.
 
-| 位置 | 是什么 |
+| Location | What it is |
 | --- | --- |
-| `env.py` | 迁移环境：从配置取连接、找出每个服务的模型（`services/<名字>/models` 导出的 `Base`）给 autogenerate、忽略 Procrastinate 的表 |
-| `services/<名字>/migrations/versions/` | 这个服务的 revision，一条线，分支名就是服务名。认证服务的分支是 `auth`，第一个是 `baseline` |
-| `procrastinate.contrib.alembic:versions` | Procrastinate 自带的 revision（分支名 `procrastinate`），建它的任务表，随依赖升级自动多出新的 |
+| `env.py` | The migration environment: takes the connection from the configuration, collects each service's models (the `Base` exported by `services/<name>/models`) for autogenerate, ignores Procrastinate's tables |
+| `services/<name>/migrations/versions/` | That service's revisions, in one line; the branch name is the service name. The auth service's branch is `auth`, and its first revision is `baseline` |
+| `procrastinate.contrib.alembic:versions` | The revisions Procrastinate ships (branch name `procrastinate`), which create its job tables; new ones appear automatically as the dependency is upgraded |
 
-这些目录都登记在 `[tool.alembic]` 的 `version_locations`。分支之间互不依赖，所以升级用 `heads`（复数）。
+These directories are all listed in `version_locations` of `[tool.alembic]`. The branches do not depend on each other, so upgrades use `heads` (plural).
 
-`-x service=<名字>`（`make migration SERVICE=<名字>` 会带上）让 autogenerate 和 `alembic check` 只拿这个服务的模型和库比：只看它模型里的表和表名带 `<名字>_` 前缀的表，别的服务的表不会被当成要删的。不带时和所有服务的模型比。
+`-x service=<name>` (which `make migration SERVICE=<name>` passes) makes autogenerate and `alembic check` compare only this service's models with the database: only the tables in its models and the tables whose names start with `<name>_` are looked at, so another service's tables are not taken as tables to drop. Without it, the comparison uses the models of every service.
 
-## 常用命令
-
-```bash
-make migrate                                   # alembic upgrade heads：把所有分支都升到最新
-make migration SERVICE=auth NAME=add_orders    # 按这个服务的模型和库的差别生成新 revision（库要先 make migrate）
-uv run alembic current                         # 库现在在哪个版本
-uv run alembic heads                           # 每条分支的头
-uv run alembic -x service=auth check           # 只比认证服务的模型和库
-uv run alembic downgrade auth@-1               # 认证服务的分支退一步（Procrastinate 的 revision 不能退）
-uv run alembic upgrade heads --sql             # 只打印 SQL，不执行
-```
-
-## 改表结构
-
-1. 改服务的 `models/` 里的模型（如 `services/auth/models/`）：列写 `comment=`，索引、唯一约束写进 `__table_args__`，名字照现有的（`idx_<表>_<列>`）。新服务的表名带 `<服务名>_` 前缀；认证服务的 `users`、`passkeys`、`api_keys` 沿用原名。
-2. `make migrate` 把本地库升到最新，再 `make migration SERVICE=<服务> NAME=<slug>`。
-3. 读一遍生成的文件再提交：autogenerate 看不出改名（会写成删列加列）、服务端默认值、触发器和 CHECK 约束，这些手写进 `upgrade()` / `downgrade()`。新表要 `updated_at` 自动更新，就在 revision 里照 `baseline` 挂 `update_updated_at_column()` 触发器。
-4. `make test-db`：`alembic check` 确认模型和迁移一致（所有服务一起比，也每个服务单独比），认证服务的分支能退回去再升上来。
-
-一次改动一个 revision。两个 git 分支给同一个服务各加了 revision、合并后这个服务出现两个头时，`tests/test_architecture.py` 会失败：用 `uv run alembic heads` 找出这两个头，`uv run alembic merge -m "merge" <头1> <头2>` 合成一条。
-
-## 新服务的第一个 revision
-
-1. 服务的 `models/__init__.py` 导出它自己的 `Base`（自己的 `DeclarativeBase` 子类）和所有模型。
-2. 建目录 `services/<名字>/migrations/versions/`，并在 `pyproject.toml` 的 `version_locations` 加一行 `"%(here)s/services/<名字>/migrations/versions"`（`tests/test_architecture.py` 检查）。
-3. `make migrate` 后 `make migration SERVICE=<名字> NAME=<slug>`：目录里还没有 revision 时，它从 `base` 开出一条以服务名为标签的新分支，之后的 revision 都接在这个分支的头上。
-
-## 规则
-
-- 主键 `UUID`，值由应用层生成 UUIDv7（模型列 `default=uuid.uuid7`），不用自增、序列或 `Identity`（`tests/test_architecture.py` 检查）。
-- 时间一律 `TIMESTAMPTZ`（`DateTime(timezone=True)`），默认 `now()`；`updated_at` 挂 `update_updated_at_column()` 触发器。
-- 表和列写注释（`comment=`，英文）；部分索引的 `WHERE` 条件旁写一句为什么。
-- 唯一性靠数据库约束表达（应用层映射 `ConflictException`，不做预检查）。
-- 敏感字段只存密文或哈希（如 `totp_secret` 加密存储、`secret_hash` 存 bcrypt），禁止明文。
-- 已上线的库上，各服务的 API 和 worker 新旧版本会同时跑一会儿：删列、改名分两次发布（先加新的、代码切过去，下一次再删旧的）。
-- 系统运行必需的数据（种子数据）也写成 revision 里的 `op.bulk_insert` / `op.execute`。
-
-## 部署
-
-先迁移、再起新版本的 API 和 worker。镜像里带着所有服务的迁移，用同一个镜像一次全部迁到最新：
+## Common commands
 
 ```bash
-docker compose run --rm api alembic upgrade heads   # deploy/api 目录下
+make migrate                                   # alembic upgrade heads: bring every branch to the latest
+make migration SERVICE=auth NAME=add_orders    # generate a new revision from the difference between this service's models and the database (make migrate the database first)
+uv run alembic current                         # which version the database is at now
+uv run alembic heads                           # the head of each branch
+uv run alembic -x service=auth check           # compare only the auth service's models with the database
+uv run alembic downgrade auth@-1               # step the auth service's branch back by one (Procrastinate's revisions cannot be downgraded)
+uv run alembic upgrade heads --sql             # print the SQL only, do not run it
 ```
 
-用 Alembic 之前按 raw SQL 建的库（`users`、`passkeys`、`api_keys` 已经在）不要再跑 `baseline`，先认领再升级：
+## Changing the schema
+
+1. Change the models in the service's `models/` (such as `services/auth/models/`): give columns a `comment=`, put indexes and unique constraints in `__table_args__`, and name them like the existing ones (`idx_<table>_<column>`). A new service's table names start with `<service>_`; the auth service's `users`, `passkeys` and `api_keys` keep their original names.
+2. `make migrate` brings the local database to the latest, then `make migration SERVICE=<service> NAME=<slug>`.
+3. Read the generated file before committing it: autogenerate does not see renames (it writes them as dropping a column and adding one), server-side defaults, triggers and CHECK constraints; write those into `upgrade()` / `downgrade()` by hand. When a new table needs `updated_at` updated automatically, attach the `update_updated_at_column()` trigger in the revision, the way `baseline` does.
+4. `make test-db`: `alembic check` confirms the models and the migrations agree (for all services together, and for each service on its own), and the auth service's branch can be downgraded and upgraded again.
+
+One revision per change. When two git branches each add a revision to the same service and the merge leaves that service with two heads, `tests/test_architecture.py` fails: find the two heads with `uv run alembic heads` and join them with `uv run alembic merge -m "merge" <head1> <head2>`.
+
+## A new service's first revision
+
+1. The service's `models/__init__.py` exports its own `Base` (its own `DeclarativeBase` subclass) and all its models.
+2. Create the directory `services/<name>/migrations/versions/` and add the line `"%(here)s/services/<name>/migrations/versions"` to `version_locations` in `pyproject.toml` (checked by `tests/test_architecture.py`).
+3. `make migrate`, then `make migration SERVICE=<name> NAME=<slug>`: while the directory has no revision yet, it starts a new branch from `base` labeled with the service name, and every later revision follows the head of that branch.
+
+## Rules
+
+- Primary keys are `UUID`, with UUIDv7 values generated in the application (model column `default=uuid.uuid7`); no auto-increment, sequences or `Identity` (checked by `tests/test_architecture.py`).
+- Time is always `TIMESTAMPTZ` (`DateTime(timezone=True)`), defaulting to `now()`; `updated_at` gets the `update_updated_at_column()` trigger.
+- Tables and columns have comments (`comment=`, in English); next to the `WHERE` condition of a partial index, a sentence says why.
+- Uniqueness is expressed with database constraints (the application maps it to `ConflictException` and does no pre-check).
+- Sensitive fields store only ciphertext or hashes (such as `totp_secret` stored encrypted and `secret_hash` storing bcrypt); plain text is forbidden.
+- On a live database, the old and new versions of each service's API and worker run side by side for a while: dropping or renaming a column takes two releases (add the new one and switch the code over first, drop the old one in the next release).
+- Data the system needs to run (seed data) is also written as `op.bulk_insert` / `op.execute` in a revision.
+
+## Deployment
+
+Migrate first, then start the new version of the API and the worker. The image carries the migrations of every service; the same image brings them all to the latest at once:
+
+```bash
+docker compose run --rm api alembic upgrade heads   # in deploy/api
+```
+
+A database created from raw SQL before Alembic (`users`, `passkeys` and `api_keys` already exist) must not run `baseline` again; claim it first, then upgrade:
 
 ```bash
 uv run alembic stamp baseline && make migrate
 ```
 
-`baseline` 建出的表结构和原来的 SQL 逐字节一致（`pg_dump --schema-only` 对比过），`stamp` 只记版本、不改表。
+The schema `baseline` creates is byte-identical to the original SQL (compared with `pg_dump --schema-only`); `stamp` only records the version and does not change any table.

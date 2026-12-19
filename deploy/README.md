@@ -1,93 +1,93 @@
 # deploy/
 
-单机 Docker 生产部署配置。按运行单元拆分，每个目录是一个独立的 compose 项目，可以单独启停、升级和回滚。现在部署的是认证服务（`services/auth`）的 API 和 worker；别的服务怎么加见[加一个服务](#加一个服务)。
+Single-host Docker production deployment configuration. It is split by runtime unit: each directory is a compose project of its own that can be started, stopped, upgraded and rolled back on its own. What is deployed now is the API and the worker of the auth service (`services/auth`); for another service see [Adding a service](#adding-a-service).
 
-| 目录 | 运行单元 | 说明 |
+| Directory | Runtime unit | Notes |
 | --- | --- | --- |
-| `traefik/` | 反向代理 | 80/443 入口、Let's Encrypt 证书、安全头、限流；唯一负责创建共享网络 `dexter-network` 的单元 |
-| `api/` | 认证服务的 API | 统一镜像 + `uvicorn services.auth.main:app`，只在内网暴露 8000，由 traefik 转发 |
-| `worker/` | 认证服务的 worker | 同一镜像 + `python -m services.auth.worker`，按 `.env` 开关承载 scheduler / queue |
-| `postgres/` | 自建 PostgreSQL | `postgres:latest`，数据在命名卷，端口只绑回环地址 |
-| `redis/` | 自建 Redis | `redis:7-alpine`，ACL 用户 + RDB/AOF 持久化，端口只绑回环地址 |
+| `traefik/` | Reverse proxy | Entry on 80/443, Let's Encrypt certificates, security headers, rate limiting; the only unit that creates the shared network `dexter-network` |
+| `api/` | The auth service's API | The single image + `uvicorn services.auth.main:app`, exposing 8000 on the internal network only, forwarded by traefik |
+| `worker/` | The auth service's worker | The same image + `python -m services.auth.worker`, running scheduler / queue as switched on in `.env` |
+| `postgres/` | Self-hosted PostgreSQL | `postgres:latest`, data in a named volume, port bound to the loopback address only |
+| `redis/` | Self-hosted Redis | `redis:7-alpine`, an ACL user + RDB/AOF persistence, port bound to the loopback address only |
 
-所有容器加入同一个 Docker 网络 `dexter-network`，互相用 compose 服务名访问（`api:8000`、`postgres:5432`、`redis:6379`）。应用配置通过 `.env` 注入环境变量。
-目录划分、网络、命名卷和启动顺序与 Go 脚手架 `dexter-go/deploy/` 保持一致，方便沿用同一套运维习惯；区别只在配置载体：Go 服务挂载 `config.yaml`，这里用 `.env`。 <!-- scaffold-only -->
+All containers join the same Docker network `dexter-network` and reach each other by compose service name (`api:8000`, `postgres:5432`, `redis:6379`). Application configuration is injected as environment variables through `.env`.
+The directory split, network, named volumes and start order match the Go scaffold's `dexter-go/deploy/`, so the same operating habits carry over; the only difference is how configuration is delivered: the Go service mounts `config.yaml`, this one uses `.env`. <!-- scaffold-only -->
 
-## 配置与密钥
+## Configuration and secrets
 
-- 应用配置全部来自环境变量（内核的 `app/config/settings.py` 加上服务自己的 `services/<名字>/config.py`），因此 `api/` 与 `worker/` 的 `.env` 同时承担两件事：给 compose 做变量插值（`IMAGE_REPO`、`IMAGE_TAG`），并通过 `env_file` 注入容器。
-- 仓库只提交 `.env.example` 模板；真实 `.env` 在服务器上手写，已被 `.gitignore` 忽略，不进 git。
-- 稳定的非敏感项（令牌有效期、超时、连接池大小）只在 `Settings` 中保留默认值，不写进 `.env`。
-- `api/.env` 里的 `JWT_PRIVATE_KEY` 是令牌签名密钥（Ed25519），生产环境缺了它 API 拒绝启动：在本机 `make jwt-key` 生成，把打印出的单行形式填进去。轮换密钥时把旧**公钥**放进 `JWT_PUBLIC_KEYS`（旧令牌继续有效、照样可以吊销），过了 refresh 令牌的有效期（默认 7 天）再删；不放的话换密钥会让所有人掉线，步骤见 `docs/dev/05-轮换令牌签名密钥.md`。`JWT_TRUSTED_PUBLIC_KEYS` 只放其它签发方的公钥。`worker` 不签发也不验令牌，不需要它。
-- 别的服务的 API 不签令牌，只验：它的 `.env` 里 `JWT_PUBLIC_KEYS` 填认证服务当前的公钥（`make jwt-key` 打印的单行形式）；生产环境没有它，要登录的接口都答 500。
-- `SECRET_KEY`（`api/.env` 与 `worker/.env` 保持一致）用于加密落库的数据：生产环境它缺失、是占位值或短于 32 个字符时，API 和 worker 都拒绝启动，用 `openssl rand -hex 32` 生成。
-- `.env` 中字面量 `$` 需写成 `$$`（compose 插值规则）。
+- All application configuration comes from environment variables (the kernel's `app/config/settings.py` plus the service's own `services/<name>/config.py`), so the `.env` of `api/` and `worker/` does two jobs: it feeds compose's variable interpolation (`IMAGE_REPO`, `IMAGE_TAG`), and it is injected into the container through `env_file`.
+- The repository commits only the `.env.example` templates; the real `.env` is written by hand on the server, is ignored by `.gitignore` and never goes into git.
+- Stable non-secret items (token lifetimes, timeouts, connection pool sizes) keep their defaults in `Settings` only and are not written into `.env`.
+- `JWT_PRIVATE_KEY` in `api/.env` is the token signing key (Ed25519); in production the API refuses to start without it: generate it locally with `make jwt-key` and fill in the single-line form it prints. When rotating the key, put the old **public key** in `JWT_PUBLIC_KEYS` (old tokens stay valid and can still be revoked) and remove it once the refresh token lifetime (7 days by default) has passed; without it, the rotation logs everyone out. The steps are in `docs/dev/05-轮换令牌签名密钥.md`. `JWT_TRUSTED_PUBLIC_KEYS` holds only the public keys of other issuers. The `worker` neither signs nor verifies tokens and does not need it.
+- The API of another service does not sign tokens, it only verifies them: `JWT_PUBLIC_KEYS` in its `.env` holds the auth service's current public key (the single-line form `make jwt-key` prints); in production without it, every endpoint that needs login answers 500.
+- `SECRET_KEY` (the same in `api/.env` and `worker/.env`) encrypts data stored in the database: in production, when it is missing, is the placeholder or is shorter than 32 characters, both the API and the worker refuse to start. Generate it with `openssl rand -hex 32`.
+- A literal `$` in `.env` must be written `$$` (compose's interpolation rules).
 
-## 限流与客户端 IP
+## Rate limiting and client IP
 
-应用自己按客户端 IP 限流（`RATE_LIMIT_*`，计数在 Redis，各副本共用），与 traefik 的 `rate-limit` 中间件（按入口整体削峰）是两层。
-应用拿到的客户端 IP 是 uvicorn 报告的对端地址，只有它信任代理转发的 `X-Forwarded-For` 时才是真实客户端：
+The application rate-limits by client IP itself (`RATE_LIMIT_*`, counted in Redis and shared by all replicas); that is a second layer next to traefik's `rate-limit` middleware (which shaves peaks for the entry point as a whole).
+The client IP the application sees is the peer address uvicorn reports, and it is the real client only when uvicorn trusts the `X-Forwarded-For` the proxy forwards:
 
-- `api/docker-compose.yaml` 用 `--proxy-headers --forwarded-allow-ips=*` 启动 uvicorn，这是限流生效的前提，不要去掉。
-  `*` 表示信任任何来源的转发头，所以 8000 端口只能在 `dexter-network` 内可达（compose 里是 `expose`，不要改成 `ports`）。
-- uvicorn 在 `*` 下取 `X-Forwarded-For` 最左边的地址，因此 traefik 必须是不信任客户端自带转发头的那一层。
-  这是 traefik 的默认行为（`traefik.yaml` 的入口没有配置 `forwardedHeaders`）：它会丢弃客户端发来的 `X-Forwarded-For`，换成真实的对端地址。
-  不要设置 `forwardedHeaders.insecure: true`，否则客户端可以伪造地址，每个请求换一个计数器来绕过限流。
-- traefik 前面还有 CDN 或负载均衡时，在 `traefik.yaml` 的 `entryPoints.websecure.forwardedHeaders.trustedIPs` 里填它们的出口网段，
-  否则所有用户都被算成 CDN 的地址，共用一个额度。
-- 不经 traefik、用别的代理跑这个镜像时（根目录的 `docker-compose.yaml`、裸 `Dockerfile` 的默认命令），uvicorn 默认只信任来自
-  `127.0.0.1` 的转发头：要么给启动命令加 `--forwarded-allow-ips=<代理地址>`，要么设置环境变量 `FORWARDED_ALLOW_IPS`。
-  没配的话所有客户端共用代理的地址和同一个计数器，`auth` 规则默认的每分钟 20 次会很快把所有人挡在登录之外。
-- 验证方法：看 api 日志里请求的客户端地址，或在 Redis 里 `SCAN` `dexter:ratelimit:*`，key 的最后一段应该是真实客户端 IP，而不是 traefik 容器的地址。
+- `api/docker-compose.yaml` starts uvicorn with `--proxy-headers --forwarded-allow-ips=*`; rate limiting depends on it, do not remove it.
+  `*` means trusting forwarded headers from any source, so port 8000 must be reachable inside `dexter-network` only (compose uses `expose`; do not change it to `ports`).
+- Under `*`, uvicorn takes the leftmost address of `X-Forwarded-For`, so traefik must be the layer that does not trust forwarded headers the client brings along.
+  That is traefik's default behavior (the entry point in `traefik.yaml` has no `forwardedHeaders` configured): it drops the `X-Forwarded-For` the client sent and puts in the real peer address.
+  Do not set `forwardedHeaders.insecure: true`, or clients can forge their address and get around the rate limit with a new counter for every request.
+- When a CDN or load balancer sits in front of traefik, put its egress ranges in `entryPoints.websecure.forwardedHeaders.trustedIPs` in `traefik.yaml`,
+  or every user is counted as the CDN's address and they all share one allowance.
+- When the image runs behind another proxy instead of traefik (the root `docker-compose.yaml`, the default command of the bare `Dockerfile`), uvicorn by default trusts forwarded headers only from
+  `127.0.0.1`: either add `--forwarded-allow-ips=<proxy address>` to the start command, or set the environment variable `FORWARDED_ALLOW_IPS`.
+  Without it, all clients share the proxy's address and one counter, and the default of 20 per minute of the `auth` rule soon locks everyone out of signing in.
+- How to verify: look at the client address of requests in the api log, or `SCAN` `dexter:ratelimit:*` in Redis: the last segment of a key should be a real client IP, not the address of the traefik container.
 
-钱包登录还要在 `api/.env` 里把 `SIWE_DOMAIN` / `SIWE_URI` 设成前端的域名和源：钱包会把它们展示给用户，与发起签名的页面不一致时会警告。
+Wallet login also needs `SIWE_DOMAIN` / `SIWE_URI` in `api/.env` set to the frontend's domain and origin: wallets show them to the user and warn when they do not match the page that asked for the signature.
 
-## 首次部署顺序
+## First deployment order
 
 ```bash
-# 0. 在服务器上建部署目录（/srv 要 root 才能建，建好后归登录用户），再把本目录同步过去
-#    （示例：rsync；排除 .env 以免覆盖服务器上的密钥）
+# 0. Create the deployment directory on the server (/srv needs root; once created it belongs to the login user), then sync this directory to it
+#    (example: rsync; exclude .env so the secrets on the server are not overwritten)
 ssh ec2-user@<host> 'sudo install -d -o "$(id -un)" -g "$(id -gn)" /srv/dexter-python'
 rsync -avz --delete --exclude '.env' deploy/ ec2-user@<host>:/srv/dexter-python/
 
-# 1. 网关（同时创建 dexter-network；先把 traefik.yaml 的邮箱、dynamic.yaml 的域名改成真实值）
+# 1. Gateway (also creates dexter-network; first change the email in traefik.yaml and the domain in dynamic.yaml to real values)
 cd /srv/dexter-python/traefik && docker compose up -d
 
-# 2. 基础设施：在各目录手写 .env 后启动
+# 2. Infrastructure: write .env by hand in each directory, then start
 cd /srv/dexter-python/postgres && docker compose up -d --wait
 cd /srv/dexter-python/redis && docker compose up -d --wait
 
-# 3. 应用：登录镜像仓库，手写 .env，拉取镜像，先迁移数据库（Alembic，见 migrations/README.md）再启动
+# 3. Application: log in to the image registry, write .env by hand, pull the image, migrate the database first (Alembic, see migrations/README.md), then start
 cd /srv/dexter-python/api && docker compose pull && docker compose run --rm api alembic upgrade heads
 docker compose up -d --wait
 cd /srv/dexter-python/worker && docker compose pull && docker compose up -d
 ```
 
-`worker` 默认不启用任何角色；没有角色时进程会直接退出并被 restart 策略反复拉起，部署前至少在 `worker/.env` 中打开 `SCHEDULER_ENABLED` 或 `QUEUE_WORKER_ENABLED` 之一。
+The `worker` enables no role by default; with no role the process exits at once and the restart policy keeps bringing it back, so before deploying, switch on at least one of `SCHEDULER_ENABLED` or `QUEUE_WORKER_ENABLED` in `worker/.env`.
 
-## 镜像
+## Image
 
-API 与 worker 共用根目录 `Dockerfile` 构建的同一个镜像。本地 `make docker-build` 得到 `dexter-python:latest`；生产从镜像仓库拉取，由 `api/.env`、`worker/.env` 中的 `IMAGE_REPO` / `IMAGE_TAG` 指定：
+The API and the worker share the same image, built from the root `Dockerfile`. Locally `make docker-build` produces `dexter-python:latest`; production pulls from the image registry, as given by `IMAGE_REPO` / `IMAGE_TAG` in `api/.env` and `worker/.env`:
 
 ```bash
 docker build -t <registry>/dexter-python:<tag> . && docker push <registry>/dexter-python:<tag>
 ```
 
-发布新版本先用新镜像迁移数据库，再更新 `IMAGE_TAG`（或在命令行临时覆盖）后重新 `up -d`。迁移要兼容还在跑的旧版本（删列、改名分两次发布，见 `migrations/README.md`）：
+To release a new version, first migrate the database with the new image, then update `IMAGE_TAG` (or override it on the command line) and run `up -d` again. A migration has to work with the old version that is still running (dropping or renaming a column takes two releases, see `migrations/README.md`):
 
 ```bash
 IMAGE_TAG=<git-sha> docker compose run --rm api alembic upgrade heads
 IMAGE_TAG=<git-sha> docker compose up -d
 ```
 
-## 加一个服务
+## Adding a service
 
-一个服务在生产里是两个运行单元：它的 API 和它的 worker，都用同一个镜像。以服务 `billing` 为例：
+In production a service is two runtime units: its API and its worker, both on the same image. Taking the service `billing` as an example:
 
-1. 复制 `api/` 为 `billing-api/`：`name: dexter-billing-api`，compose 服务名和 `container_name` 改成 `billing-api` / `dexter-billing-api`（同一网络里服务名不能重复），命令换成 `services.billing.main:app`。
-2. 复制 `worker/` 为 `billing-worker/`，同样改名，命令换成 `python -m services.billing.worker`。
-3. 两个目录各写 `.env`：`JWT_PUBLIC_KEYS`（API 用）、`BILLING_` 开头的本服务配置、`TELEMETRY_SERVICE_NAME`，数据库和 Redis 照 `api/.env` 填。
-4. 在 `traefik/dynamic.yaml` 加一条路由，把这个服务的路径前缀分给它；规则更长的路由优先，其余路径仍然到认证服务：
+1. Copy `api/` to `billing-api/`: `name: dexter-billing-api`, rename the compose service and `container_name` to `billing-api` / `dexter-billing-api` (service names must be unique on one network), and change the command to `services.billing.main:app`.
+2. Copy `worker/` to `billing-worker/`, rename it the same way, and change the command to `python -m services.billing.worker`.
+3. Write a `.env` in each of the two directories: `JWT_PUBLIC_KEYS` (for the API), the service's own settings starting with `BILLING_`, `TELEMETRY_SERVICE_NAME`; fill in the database and Redis as in `api/.env`.
+4. Add a route in `traefik/dynamic.yaml` that gives this service its path prefix; the route with the longer rule wins, and every other path still goes to the auth service:
 
    ```yaml
    http:
@@ -113,17 +113,17 @@ IMAGE_TAG=<git-sha> docker compose up -d
              timeout: 5s
    ```
 
-5. 迁移照常在 `api/` 里跑 `alembic upgrade heads`：镜像里有所有服务的迁移，一次全部迁到最新。
+5. Migrations run in `api/` as usual with `alembic upgrade heads`: the image holds the migrations of every service and brings them all to the latest at once.
 
-## 扩容注意
+## Scaling notes
 
-- API 与 worker 都会写库；主键是应用层生成的 UUIDv7，进程之间不需要分配机器号。扩容时增加容器副本，不用 `uvicorn --workers` 起多进程。
-- scheduler 和 queue consumer 都可以多副本：定时任务的每次运行只被一个副本执行（Procrastinate，记在 PostgreSQL），队列由 consumer group 分发。
-- WebSocket（目前只在 example 服务里）连接保存在进程内存，多副本广播需要额外的 Redis Pub/Sub 方案，见 `docs/architecture.md`。
-- 每个服务的 worker 只领自己队列里的任务，各服务的 worker 可以分别加副本。
+- Both the API and the worker write to the database; primary keys are UUIDv7 generated in the application, so processes need no machine IDs assigned. To scale, add container replicas; do not start several processes with `uvicorn --workers`.
+- Both the scheduler and the queue consumer can run as multiple replicas: each run of a scheduled job is executed by only one replica (Procrastinate, recorded in PostgreSQL), and the queue is distributed by the consumer group.
+- WebSocket connections (only in the example service for now) are kept in process memory; broadcasting across replicas needs an additional Redis Pub/Sub setup, see `docs/architecture.md`.
+- Each service's worker takes only the jobs in its own queue, so the workers of different services can be scaled separately.
 
-## 尚未包含
+## Not included yet
 
-- 自动化发布流水线：本仓库暂无部署工作流。要做的话：构建推送镜像 → rsync `deploy/` → 按变更单元 `docker compose up -d`，rsync 时务必排除 `.env`。
-  可参考 `dexter-go` 的 `.github/workflows/deploy.yml`。 <!-- scaffold-only -->
-- 定时备份：`postgres/README.md` 与 `redis/README.md` 给出了手动备份命令，计划任务需另行配置。
+- An automated release pipeline: this repository has no deployment workflow yet. To build one: build and push the image → rsync `deploy/` → `docker compose up -d` for each changed unit; always exclude `.env` from the rsync.
+  `dexter-go`'s `.github/workflows/deploy.yml` can serve as a reference. <!-- scaffold-only -->
+- Scheduled backups: `postgres/README.md` and `redis/README.md` give manual backup commands; a scheduled job has to be set up separately.

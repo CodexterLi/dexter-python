@@ -1,19 +1,19 @@
 # deploy/postgres/
 
-自建 PostgreSQL 的单机部署单元，与 `api/`、`worker/`、`traefik/` 平级：独立 compose、独立启停、独立数据卷。适用于不使用 RDS 等托管数据库、直接在应用服务器上以 Docker 运行数据库的场景。
+The single-host deployment unit for a self-hosted PostgreSQL, on the same level as `api/`, `worker/` and `traefik/`: its own compose, its own start and stop, its own data volume. It is for setups that run the database in Docker directly on the application server instead of using a managed database such as RDS.
 
-## 文件
+## Files
 
-| 文件 | 用途 |
+| File | Purpose |
 | --- | --- |
-| `docker-compose.yaml` | `postgres:latest` 容器、命名卷 `dexter-postgres-data`、健康检查、仅回环端口映射 |
-| `.env.example` | 密钥模板；服务器上复制为 `.env`（已被 `.gitignore` 忽略） |
-| `initdb/` | 挂载到 `/docker-entrypoint-initdb.d`，其中的 `*.sql` / `*.sh` 仅在数据卷为空时按文件名顺序执行一次；只放建库级的东西（扩展、角色），表结构归 Alembic |
+| `docker-compose.yaml` | The `postgres:latest` container, the named volume `dexter-postgres-data`, the health check, a loopback-only port mapping |
+| `.env.example` | Template for the secrets; copied to `.env` on the server (ignored by `.gitignore`) |
+| `initdb/` | Mounted at `/docker-entrypoint-initdb.d`; the `*.sql` / `*.sh` in it run once, in file name order, only while the data volume is empty; it holds only database-level things (extensions, roles), the schema belongs to Alembic |
 
-## 首次部署
+## First deployment
 
-1. 确认 `dexter-network` 已存在（先启动 `deploy/traefik`，或手动 `docker network create dexter-network`）。
-2. 在服务器的 `/srv/dexter-python/postgres/` 下写 `.env`：
+1. Make sure `dexter-network` exists (start `deploy/traefik` first, or run `docker network create dexter-network` by hand).
+2. Write `.env` in `/srv/dexter-python/postgres/` on the server:
 
    ```dotenv
    POSTGRES_USER=postgres
@@ -22,66 +22,66 @@
    POSTGRES_PORT=5432
    ```
 
-3. 启动并等待健康检查通过：
+3. Start it and wait for the health check to pass:
 
    ```bash
    cd /srv/dexter-python/postgres && docker compose up -d --wait
    ```
 
-4. 在 `deploy/api/.env` 与 `deploy/worker/.env` 中指向容器（同网络内用服务名访问）：
+4. Point `deploy/api/.env` and `deploy/worker/.env` at the container (on the same network it is reached by service name):
 
    ```dotenv
    DB_HOST=postgres
    DB_PORT=5432
    DB_USER=postgres
-   DB_PASSWORD=<与 .env 一致>
+   DB_PASSWORD=<same as in .env>
    DB_NAME=dexter
    ```
 
-## 初始化 schema
+## Initialize the schema
 
-表结构由 Alembic 建和升级，空库和已有的库都一样，用应用镜像执行：
+Alembic creates and upgrades the schema, for an empty database and an existing one alike; run it with the application image:
 
 ```bash
 cd /srv/dexter-python/api && docker compose run --rm api alembic upgrade heads
 ```
 
-或者本机经 SSH 隧道执行（`.env` 中 `DB_HOST=localhost`、`DB_PORT=5432` 指向隧道）：
+Or run it from your machine through an SSH tunnel (`DB_HOST=localhost`, `DB_PORT=5432` in `.env` point at the tunnel):
 
 ```bash
 ssh -L 5432:127.0.0.1:5432 ec2-user@<host>
 make migrate
 ```
 
-用 Alembic 之前按 raw SQL 建的库，先执行一次 `alembic stamp baseline`，见 `migrations/README.md`。
+For a database created from raw SQL before Alembic, run `alembic stamp baseline` once first, see `migrations/README.md`.
 
-## 访问方式
+## Access
 
-| 来源 | 地址 | 说明 |
+| From | Address | Notes |
 | --- | --- | --- |
-| `api` / `worker` 容器 | `postgres:5432` | 同在 `dexter-network`，用 compose 服务名 |
-| 服务器本机 | `127.0.0.1:5432` | 端口只绑定回环地址，不对公网暴露 |
-| 开发机 | SSH 隧道 | `ssh -L 5432:127.0.0.1:5432 ec2-user@<host>` |
+| `api` / `worker` containers | `postgres:5432` | Both on `dexter-network`, by compose service name |
+| The server itself | `127.0.0.1:5432` | The port is bound to the loopback address only, not exposed to the internet |
+| A development machine | SSH tunnel | `ssh -L 5432:127.0.0.1:5432 ec2-user@<host>` |
 
-容器内 `docker exec dexter-postgres psql -U postgres` 走 Unix socket，镜像默认对本地连接 `trust`，无需密码；来自网络的连接一律 `scram-sha-256`。
+Inside the container, `docker exec dexter-postgres psql -U postgres` goes over the Unix socket; the image `trust`s local connections by default, so no password is needed; connections from the network always use `scram-sha-256`.
 
-## 日常运维
+## Day-to-day operations
 
 ```bash
-docker compose logs -f                                                       # 查看日志
-docker exec dexter-postgres pg_dump -U postgres -Fc dexter > dexter.dump     # 逻辑备份
-docker exec -i dexter-postgres pg_restore -U postgres -d dexter --clean --if-exists < dexter.dump  # 恢复
+docker compose logs -f                                                       # view logs
+docker exec dexter-postgres pg_dump -U postgres -Fc dexter > dexter.dump     # logical backup
+docker exec -i dexter-postgres pg_restore -U postgres -d dexter --clean --if-exists < dexter.dump  # restore
 ```
 
-需要按机器规格调参时，取消 compose 中 `command:` 注释块，用 `-c key=value` 覆盖服务器参数，`docker compose up -d` 后生效，不需要重新初始化。
+To tune for the machine's size, uncomment the `command:` block in compose and override server parameters with `-c key=value`; they take effect after `docker compose up -d`, with no re-initialization.
 
-## 版本与升级
+## Versions and upgrades
 
-- 镜像使用 `postgres:latest`（当前为 18.x）。PostgreSQL 数据目录不跨大版本兼容：`docker compose pull` 拉到新的大版本后，容器会因数据目录版本不匹配而无法启动。**升级大版本前先备份**，再用 `pg_dump`/`pg_restore` 或 `pg_upgrade` 迁移；小版本升级直接 `pull` + `up -d`。
-- 18+ 镜像把 `PGDATA` 放在 `/var/lib/postgresql/<major>/docker`，compose 因此把卷挂到父目录 `/var/lib/postgresql`，这也是官方为 `pg_upgrade` 预留的布局。不要改回 `/var/lib/postgresql/data`，否则数据会落到匿名卷里，容器重建即丢失。
-- `POSTGRES_INITDB_ARGS=--data-checksums` 只在首次初始化时生效。
+- The image is `postgres:latest` (currently 18.x). PostgreSQL data directories are not compatible across major versions: once `docker compose pull` brings in a new major version, the container fails to start because the data directory version does not match. **Back up before a major upgrade**, then migrate with `pg_dump`/`pg_restore` or `pg_upgrade`; for a minor upgrade just `pull` + `up -d`.
+- The 18+ images put `PGDATA` in `/var/lib/postgresql/<major>/docker`, so compose mounts the volume on the parent directory `/var/lib/postgresql`, which is also the layout the official image reserves for `pg_upgrade`. Do not change it back to `/var/lib/postgresql/data`, or the data lands in an anonymous volume and is lost when the container is recreated.
+- `POSTGRES_INITDB_ARGS=--data-checksums` takes effect only at the first initialization.
 
-## 与发布流程的关系
+## How it relates to releases
 
-- 本仓库暂无自动部署工作流；将来若用 rsync 同步 `deploy/`，务必排除 `.env`，并且不要让流水线自动重启本单元，数据库的启停、升级由人工执行。
-- 数据在命名卷 `dexter-postgres-data` 中，不在本目录，同步目录时无论是否 `--delete` 都不会影响数据。
+- This repository has no automated deployment workflow yet; if `deploy/` is ever synced with rsync, always exclude `.env`, and do not let the pipeline restart this unit automatically: starting, stopping and upgrading the database are done by hand.
+- The data is in the named volume `dexter-postgres-data`, not in this directory, so syncing the directory never affects it, with or without `--delete`.
