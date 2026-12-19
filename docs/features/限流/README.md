@@ -1,6 +1,6 @@
 # 限流
 
-按客户端 IP 限制请求频率，挡刷接口和撞库。计数器在 `app/core/rate_limit.py`，通用规则和依赖在内核 `app/api/dependencies.py`，auth 发令牌接口的规则在 `services/auth/api/dependencies.py`。
+按客户端 IP 限制请求频率，挡刷接口和撞库。计数器在 `app/core/rate_limit.py`，通用规则和依赖在内核 `app/http/dependencies.py`，auth 发令牌接口的规则在 `services/auth/api/dependencies.py`。
 
 ## 篇目
 

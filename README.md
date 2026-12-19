@@ -198,7 +198,7 @@ Every service serves its own; for the auth service on `make dev`:
 
 ```
 app/                       # Shared kernel: used by every service, imports none of them
-├── api/                   # create_api(), GET /health, CurrentUserId, rate limit and paging dependencies
+├── http/                  # HTTP building blocks for every service (no routes): create_api(), GET /health, CurrentUserId, rate limit and paging dependencies
 ├── worker/                # create_worker(), create_task_app() (Procrastinate), Redis Streams consumers
 ├── config/                # Kernel settings (pydantic-settings)
 ├── core/                  # Cross-cutting: errors, logging, tracing, rate limiting, time; security/ (token verification, CSRF, encryption)

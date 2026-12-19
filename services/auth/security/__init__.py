@@ -6,7 +6,6 @@ authentication, wallet verification, and API key utilities. Verifying tokens is
 the kernel's (app.core.security.jwt), shared with every service.
 """
 
-from app.api.auth import ACCESS_TOKEN_COOKIE_NAME, REFRESH_TOKEN_COOKIE_NAME
 from app.core.security.jwt import (
     JWKS_PATH,
     TOKEN_TYPE_ACCESS,
@@ -16,6 +15,7 @@ from app.core.security.jwt import (
     TokenClaims,
     TokenData,
 )
+from app.http.auth import ACCESS_TOKEN_COOKIE_NAME, REFRESH_TOKEN_COOKIE_NAME
 from services.auth.security.apikey import (
     generate_api_key,
     generate_api_secret,

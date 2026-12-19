@@ -4,8 +4,8 @@ The key set tokens are verified with, and the API info
 
 from fastapi import Response
 
-from app.api.routing import api_router
 from app.core.security.jwt import JWKS_PATH
+from app.http.routing import api_router
 from services.auth.schemas.common import ApiInfoResponse, JWKSResponse
 from services.auth.security.tokens import get_token_keys
 

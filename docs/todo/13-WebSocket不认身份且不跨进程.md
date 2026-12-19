@@ -20,4 +20,4 @@ example 服务的两个 WebSocket 入口（`/api/v1/example/ws`、`/api/v1/examp
 ## 真要做有哪些选项
 
 - **跨实例广播**：接入 Redis Pub/Sub 或 Redis Streams，每个副本订阅同一个频道再发给自己的连接（原架构文档和产品文档写的方向）；或者拆一个独立的 realtime gateway。
-- **认身份**：握手时校验登录令牌，用内核认人的同一套逻辑（`app/api/auth.py` 的 `get_current_user_id`：验签再查会话），再按用户维护连接表。
+- **认身份**：握手时校验登录令牌，用内核认人的同一套逻辑（`app/http/auth.py` 的 `get_current_user_id`：验签再查会话），再按用户维护连接表。

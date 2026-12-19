@@ -198,7 +198,7 @@ agent 带两种凭证之一：API Key（`X-Api-Key` + `X-Api-Secret`；请求里
 
 ```
 app/                       # 共享内核：每个服务都用，不 import 任何服务
-├── api/                   # create_api()、GET /health、CurrentUserId、限流与分页依赖
+├── http/                  # 每个服务共用的 HTTP 零件（不放路由）：create_api()、GET /health、CurrentUserId、限流与分页依赖
 ├── worker/                # create_worker()、create_task_app()（Procrastinate）、Redis Streams 消费者
 ├── config/                # 内核配置（pydantic-settings）
 ├── core/                  # 横切能力：错误、日志、链路追踪、限流、时间；security/（验签、CSRF、加密）

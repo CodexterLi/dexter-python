@@ -15,14 +15,14 @@ from loguru import logger
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from app.api import dependencies
-from app.api import health as common_routes
-from app.api.dependencies import API_PREFIX, RATE_LIMIT_API, limit_api_requests
 from app.config.settings import Settings, settings
 from app.core.exceptions import register_exception_handlers
 from app.core.rate_limit import RateLimiter
 from app.core.request_id import REQUEST_ID_HEADER
 from app.db.redis_keys import RateLimitKeys
+from app.http import dependencies
+from app.http import health as common_routes
+from app.http.dependencies import API_PREFIX, RATE_LIMIT_API, limit_api_requests
 from services.auth.api.dependencies import (
     RATE_LIMIT_AUTH,
     get_auth_service,

@@ -4,8 +4,8 @@ User profile
 
 from typing import Any
 
-from app.api.routing import api_router
 from app.core.responses import ok
+from app.http.routing import api_router
 from services.auth.api.dependencies import CurrentUser
 from services.auth.schemas import UserResponse
 

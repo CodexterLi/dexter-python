@@ -5,8 +5,8 @@ Mounts its domain routers under the /api/v1 prefix (the contract shared with
 the Go backends and the frontends); domain packages only define route functions.
 """
 
-from app.api.dependencies import API_PREFIX, API_ROUTER_OPTIONS
-from app.api.routing import api_router
+from app.http.dependencies import API_PREFIX, API_ROUTER_OPTIONS
+from app.http.routing import api_router
 from services.auth.api.routes.api_keys import router as api_keys_router
 from services.auth.api.routes.auth import router as auth_router
 from services.auth.api.routes.passkeys import router as passkeys_router

@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 
-from app.api.routing import api_router
+from app.http.routing import api_router
 from services.auth.api.dependencies import AuthServiceDep, get_current_user_from_api_key, get_mcp_user
 from services.auth.api.mcp.server import build_server, serve
 from services.auth.models.user import User

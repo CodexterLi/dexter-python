@@ -26,7 +26,7 @@ class ContractRoute(APIRoute):
 def api_router(**kwargs: Any) -> APIRouter:
     """Create a router whose routes follow the shared response contract.
 
-    Use it instead of APIRouter() in every module under app/api
+    Use it instead of APIRouter() in every route module of every service
     (tests/test_architecture.py checks that no route is created any other way).
     """
     return APIRouter(route_class=ContractRoute, **kwargs)

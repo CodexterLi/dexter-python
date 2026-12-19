@@ -29,10 +29,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api import dependencies
-from app.api import health as common_routes
-from app.api.dependencies import PageParams, PageParamsDep
-from app.api.docs import ERROR_SCHEMAS
 from app.config.settings import settings
 from app.core.errors import (
     ERROR_DOMAIN,
@@ -61,6 +57,10 @@ from app.core.security.jwt import (
 )
 from app.core.security.token_keys import generate_private_key, key_id
 from app.core.tracing import TRACE_HEADER
+from app.http import dependencies
+from app.http import health as common_routes
+from app.http.dependencies import PageParams, PageParamsDep
+from app.http.docs import ERROR_SCHEMAS
 from services.auth.api.dependencies import get_auth_service
 from services.auth.api.mcp import MCP_PATH
 from services.auth.api.routes.router import API_PREFIX

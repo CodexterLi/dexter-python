@@ -9,9 +9,9 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from app.api.dependencies import API_PREFIX
-from app.api.routing import api_router
 from app.core.logging import logger
+from app.http.dependencies import API_PREFIX
+from app.http.routing import api_router
 
 
 class WSMessageType:
