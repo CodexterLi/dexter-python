@@ -1,0 +1,37 @@
+# Single-host deployment - Traefik reverse proxy
+# Deployed independently, can be updated on its own. This is the only unit that creates
+# the shared dexter-network; every other unit joins it as an external network.
+
+name: dexter-traefik
+
+services:
+  traefik:
+    image: traefik:latest
+    container_name: dexter-traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8090:8080"  # Dashboard (api.insecure is off; expose through a router or an SSH tunnel)
+    volumes:
+      - ./traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ./dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+      - traefik-letsencrypt:/letsencrypt
+    environment:
+      - TZ=Asia/Singapore
+    networks:
+      - dexter-network
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  traefik-letsencrypt:
+    name: dexter-traefik-letsencrypt
+
+networks:
+  dexter-network:
+    name: dexter-network
+    driver: bridge

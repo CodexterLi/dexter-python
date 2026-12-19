@@ -1,0 +1,44 @@
+x-app: &app
+  build:
+    context: .
+  image: dexter-python:latest
+  env_file:
+    - path: .env
+      required: false
+
+# One API and one worker per service, all from the same image.
+services:
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+    command: ["uvicorn", "services.auth.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "services.auth.worker"]
+    environment:
+      QUEUE_WORKER_CONSUMERS: "[]"
+
+  # The example service verifies the tokens of the auth service: containers share no jwt.dev.pem,
+  # so .env needs JWT_PRIVATE_KEY and JWT_PUBLIC_KEYS (`make jwt-key` prints both on one line).
+  example-api:
+    <<: *app
+    ports:
+      - "8100:8000"
+    command: ["uvicorn", "services.example.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    profiles: ["example"]
+
+  # QUEUE_WORKER_CONSUMERS names the consumers of one service's worker, so each worker sets its own.
+  example-worker:
+    <<: *app
+    command: ["python", "-m", "services.example.worker"]
+    environment:
+      QUEUE_WORKER_CONSUMERS: '["example"]'
+    profiles: ["example"]
+
+  # Brings the schema up to date: docker compose run --rm migrate
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "heads"]
+    profiles: ["tools"]

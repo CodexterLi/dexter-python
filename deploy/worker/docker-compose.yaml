@@ -1,0 +1,31 @@
+# Single-host deployment - Worker of the auth service
+# Runs the same image as api with a different command (python -m services.<name>.worker for
+# another service); scheduler / queue roles are switched on through .env (SCHEDULER_ENABLED,
+# QUEUE_WORKER_ENABLED). Both may scale out: each scheduled
+# run is executed by one replica (Procrastinate, in PostgreSQL), and Redis Streams consumer
+# groups share the queue work.
+#
+# Runtime configuration comes from ./.env (see api/docker-compose.yaml for the mechanism).
+
+name: dexter-worker
+
+services:
+  worker:
+    image: ${IMAGE_REPO:-dexter-python}:${IMAGE_TAG:-latest}
+    container_name: dexter-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Singapore
+    command: ["python", "-m", "services.auth.worker"]
+    stop_grace_period: 45s  # longer than WORKER_SHUTDOWN_TIMEOUT_SECONDS (30s) so in-flight jobs can finish
+    networks:
+      - dexter-network
+    # No healthcheck: the worker exposes no port and python:slim has no pgrep/curl, so there is
+    # nothing meaningful to probe; the restart policy covers crashes.
+
+networks:
+  dexter-network:
+    name: dexter-network
+    external: true  # use the existing network (created by traefik)

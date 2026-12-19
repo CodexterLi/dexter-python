@@ -1,0 +1,206 @@
+"""
+PostgreSQL database configuration module
+
+Provides the async SQLAlchemy session and declarative base, including:
+- Async engine configuration
+- Connection pool management
+- Session factory
+- Health checks
+
+The schema is not created here: Alembic owns it (migrations/, `make migrate`).
+"""
+
+import urllib.parse
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+
+from app.config.settings import settings
+from app.core.logging import logger
+
+# ============ Globals ============
+
+_engine: AsyncEngine | None = None
+_async_session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+# ============ Database URL building ============
+
+
+def get_database_url() -> str:
+    """Build the PostgreSQL connection URL; raises ValueError if the database config is incomplete."""
+    if settings.DATABASE_URL:
+        return _normalize_database_url(settings.DATABASE_URL)
+
+    password = settings.DB_PASSWORD
+    if not (settings.DB_USER and password and settings.DB_HOST and settings.DB_PORT and settings.DB_NAME):
+        raise ValueError("Incomplete database config; check env vars: DB_USER, DB_PASSWORD, DB_HOST, DB_PORT, DB_NAME")
+
+    encoded_password = urllib.parse.quote_plus(password, encoding="utf-8")
+
+    return (
+        f"postgresql+asyncpg://{settings.DB_USER}:{encoded_password}"
+        f"@{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
+    )
+
+
+def _normalize_database_url(url: str) -> str:
+    """Normalize external PostgreSQL URLs for SQLAlchemy asyncpg."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"postgresql", "postgres", "postgresql+asyncpg"}:
+        return url
+
+    normalized = parsed._replace(scheme="postgresql+asyncpg", query="")
+    return urllib.parse.urlunparse(normalized)
+
+
+def _requires_ssl() -> bool:
+    if settings.DB_SSL:
+        return True
+    if settings.DATABASE_URL:
+        parsed = urllib.parse.urlparse(settings.DATABASE_URL)
+        query = urllib.parse.parse_qs(parsed.query)
+        sslmode = query.get("sslmode", [""])[0]
+        return sslmode in {"require", "verify-ca", "verify-full"}
+    return bool(settings.DB_HOST and settings.DB_HOST.endswith(".neon.tech"))
+
+
+def get_psycopg_conninfo() -> str:
+    """Return the libpq connection string of the same database, for psycopg (Procrastinate)."""
+    conninfo = make_url(get_database_url()).set(drivername="postgresql").render_as_string(hide_password=False)
+    return f"{conninfo}?sslmode=require" if _requires_ssl() else conninfo
+
+
+# ============ Connection pool config ============
+
+
+def get_pool_config() -> dict[str, Any]:
+    """Return the connection pool config for the current environment."""
+    if settings.ENVIRONMENT == "production":
+        return {
+            "pool_size": 20,
+            "max_overflow": 30,
+            "pool_timeout": 30,
+            "pool_recycle": 3600,
+            "pool_pre_ping": True,
+        }
+    elif settings.ENVIRONMENT == "development":
+        return {
+            "pool_size": 5,
+            "max_overflow": 10,
+            "pool_timeout": 30,
+            "pool_recycle": 1800,
+            "pool_pre_ping": True,
+        }
+    else:  # test
+        return {"poolclass": NullPool}
+
+
+# ============ Engine and session factory ============
+
+
+def get_connect_args() -> dict[str, Any]:
+    """Return the asyncpg connection arguments: UTF-8, and TLS where the database requires it."""
+    connect_args: dict[str, Any] = {"server_settings": {"client_encoding": "UTF8"}}
+    if _requires_ssl():
+        connect_args["ssl"] = True
+    return connect_args
+
+
+def get_engine() -> AsyncEngine:
+    """Return the database engine (lazily initialized)."""
+    global _engine
+    if _engine is None:
+        _engine = create_async_engine(
+            get_database_url(),
+            echo=settings.DB_ECHO,
+            connect_args=get_connect_args(),
+            **get_pool_config(),
+        )
+    return _engine
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Return the session factory (lazily initialized)."""
+    global _async_session_factory
+    if _async_session_factory is None:
+        _async_session_factory = async_sessionmaker(
+            get_engine(),
+            class_=AsyncSession,
+            expire_on_commit=False,
+            autoflush=False,
+            autocommit=False,
+        )
+    return _async_session_factory
+
+
+# ============ Database session dependency ============
+
+
+async def get_db() -> AsyncGenerator[AsyncSession]:
+    """
+    Dependency that provides a database session.
+
+    Used with FastAPI Depends; ensures the session is properly closed when the request ends.
+    """
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception as e:
+            await session.rollback()
+            logger.error(f"Database session error: {e}")
+            raise
+        finally:
+            await session.close()
+
+
+# ============ Database shutdown ============
+
+
+async def close_db() -> None:
+    """Close database connections."""
+    global _engine, _async_session_factory
+    if _engine is not None:
+        await _engine.dispose()
+        _engine = None
+        _async_session_factory = None
+
+
+# ============ Database health check ============
+
+
+async def check_db_health() -> bool:
+    """Check whether the database connection is healthy."""
+    try:
+        engine = get_engine()
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        logger.debug("Database health check passed")
+        return True
+    except Exception as e:
+        logger.error(f"Database health check failed: {e}")
+        return False
+
+
+# ============ Exports ============
+
+__all__ = [
+    "check_db_health",
+    "close_db",
+    "get_connect_args",
+    "get_database_url",
+    "get_db",
+    "get_engine",
+    "get_psycopg_conninfo",
+    "get_session_factory",
+]

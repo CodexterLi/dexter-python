@@ -1,0 +1,401 @@
+# scaffold-only:begin
+# Shared API contract of the dexter backend scaffolds (dexter-full, dexter-go, dexter-python);
+# the frontend scaffolds (dexter-vite, dexter-frontend) are built against it.
+#
+# This file is copied byte for byte into docs/api/contract.yaml of every one of these
+# repositories. Each checks itself against its own copy in its test suite, and
+# `make contract-check` compares the copies in sibling checkouts. To change the
+# contract: edit one copy, copy it to the other repositories, then make every
+# repository's tests pass. A project created from a scaffold gets its own copy
+# without this comment and is free to change it.
+# scaffold-only:end
+# project-only: # API contract: the part of the interface that must stay stable. The backend and
+# project-only: # frontend contract tests check themselves against it; change it only on purpose.
+openapi: 3.0.3
+
+info:
+  title: dexter shared API contract  # scaffold-only
+  # project-only: title: dexter API contract
+  version: 1.7.0
+  description: |
+    对外接口里必须稳定的那部分约定，后端和前端的契约测试都按它检查。
+    完整的接口见后端自己的接口文档。
+
+    - 业务接口挂在 `x-contract.api-prefix` 下；JSON 字段用 snake_case；实体 ID 是 UUID 字符串。
+    - 成功响应直接返回数据对象；错误统一为 `ErrorResponse`，结构按 Google 的 API 错误模型（AIP-193）：
+      `code` 是 HTTP 状态码（与响应行一致），`status` 是规范状态名（google.rpc.Code，和 gRPC 的状态码是同一套），
+      `details` 里总有一个 `ErrorInfo`，它的 `reason` 是具体原因的稳定名字。客户端按 `reason` 做分支和查翻译表，
+      `message` 是给开发者看的英文说明，不要拿它当 key。通用的 reason 见 `x-contract.errors`，
+      后端可以有自己的 reason，但不能改变这里列出的含义；reason 一经发布不改名、不复用。
+    - 响应里的可选字段没有值时**不出现**，不返回 `null`；数组没有元素时是 `[]`。客户端把这类字段当可选字段处理，不需要判断 `null`。
+    - 登录态是两个 HttpOnly Cookie（`x-contract.cookies`），续期接口是 `POST /api/v1/auth/refresh`。
+    - 令牌是 EdDSA（Ed25519）签名的 JWT（`x-contract.jwt`）。只有签发方持有私钥；其它服务用签发方
+      `GET /.well-known/jwks.json` 里的公钥在本地验签，不共享密钥，也不用每个请求回调签发方。
+      每个令牌都带 `iss`（签发方）、`sub`（用户 ID，UUID 字符串）、`exp`、`iat`、`token_type`（`access` / `refresh`），
+      头部带 `kid`（公钥的 RFC 7638 指纹）。验签方必须检查算法、签名、`iss`、`exp` 和 `token_type`，
+      用 `sub` 认用户，并忽略不认识的 claim（后端可以多带自己的字段）。
+      `x-contract.jwt.test-vectors` 是几种实现签出的令牌，后端的测试都要能验过全部。
+    - 每次登录是一个会话，令牌用 `sid` 指向它，refresh token 另带一个 `jti`。会话由签发方保存：登出
+      （`POST /api/v1/auth/logout`，不要求令牌仍有效）、`POST /api/v1/auth/logout-all`、或同一个 refresh token 被用了两次，
+      都会结束会话，它的令牌随即失效。refresh token 只能用一次，每次续期换一个新的；被替换后 10 秒内再次出现算并发续期，
+      会拿到同一个会话的新令牌，之后再出现则整个会话作废。只拿公钥验签的服务看不到吊销，所以 access token 的有效期要短。
+    - 钱包登录用 Sign-In with Ethereum（EIP-4361，`x-contract.wallet-login`）：nonce 接口返回服务端生成的完整消息，
+      前端原样交给钱包签名（EIP-191 `personal_sign`）后提交；每条消息只能用一次，无论成败。
+      `x-contract.wallet-login.test-vector` 给出一组字段、它们应当生成的消息和一个真实签名，后端的测试都要对上。
+    - 浏览器的跨源写请求按来源拦截（`403`，reason `PERMISSION_DENIED`），不使用 CSRF token。
+    - 每个响应带 `x-contract.request-id-header` 头：请求里带了格式合法的同名头
+      （1–64 位字母、数字、`-`、`_`、`.`）就沿用，否则由服务端生成；日志里的 `request_id` 字段与它一致。
+    - 链路追踪按 W3C Trace Context：请求带了格式合法的 `x-contract.trace-header` 头
+      （`00-<32 位十六进制 trace-id>-<16 位十六进制 parent-id>-<2 位 flags>`）就加入那条 trace，否则新开一条；
+      日志里的 `trace_id` 字段是其中的 trace-id。服务调用下游（HTTP 头、gRPC metadata、消息字段）时带上同名字段，
+      同一条业务在各服务里的日志就有同一个 `trace_id`。`request_id` 标识一个服务里的一次请求，`trace_id` 标识跨服务的一条业务。
+    - `GET /health` 在所有依赖可达时返回 200，否则返回 503，两种情况响应体都是 `HealthResponse`。
+    - 请求没通过校验（请求体、查询参数或路径参数不合法）时，按 `x-contract.validation-error` 回答：
+      400（`INVALID_ARGUMENT`），reason 是 `INVALID_REQUEST`，`message` 里写明是哪个字段、为什么不合法。不用 422。
+    - 限流：请求过于频繁时返回 429（`RESOURCE_EXHAUSTED`），reason 是 `RATE_LIMIT_EXCEEDED`，`Retry-After` 头是要等的秒数（至少 1）。
+      限流的额度和粒度由后端自己配置，不在契约里。
+    - 分页列表的查询参数是 `x-contract.pagination` 里的 `page`（从 1 开始）和 `page_size`，响应体是 `PageResponse`；
+      `list` 永远是数组，没有数据时是 `[]` 而不是 `null`。不分页的列表直接返回数组。
+    - MCP 接口（`POST /mcp`）只接受两种凭证：API Key，或用户通过 OAuth 授权给某个客户端的令牌（`x-contract.mcp-oauth`）；
+      浏览器登录用的会话令牌在那里不被接受。提供 MCP 的后端自己就是这个接口的 OAuth 2.1 授权服务器
+      （MCP 授权规范 2026-07-28）：只有公开客户端，授权码 + PKCE（S256），没有动态注册端点，
+      客户端要么预先登记、要么用 Client ID Metadata Document 表明身份。签出的令牌只对 MCP 接口有效
+      （`token_type` 是 `mcp_access` / `mcp_refresh`，`aud` 是签发方地址加 `/mcp`），普通接口不接受；
+      一次授权就是用户的一个会话，`logout-all` 会连同它一起结束。没有凭证或令牌无效时返回 401，并带
+      `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp", scope="mcp"`。
+      令牌端点的错误体是 RFC 6749 的 `{"error", "error_description"}`，不是 `ErrorResponse`。
+      浏览器里没有登录会话时，授权端点把它带到前端登录页并附上 `return_to`（授权请求的完整地址），登录页登录成功后跳回去。
+    - `x-contract.optional-features` 是可选的功能。提供了就必须实现该功能的全部操作，且路径、方法与这里一致；
+      不提供就一个都不能有。其它路径里不能出现该功能的 `segment`。
+
+    `paths` 里只有 `/health` 和 `/.well-known/jwks.json` 约定了响应体；其余路径只约定「存在且方法一致」，
+    请求和响应体以后端自己的接口文档为准。
+
+# Machine-readable values the backend tests compare with their own constants.
+x-contract:
+  api-prefix: /api/v1
+  request-id-header: X-Request-ID
+  trace-header: traceparent
+  cookies:
+    access-token: access_token
+    refresh-token: refresh_token
+  # Tokens: how they are signed, what they carry, and how any service verifies them.
+  jwt:
+    algorithm: EdDSA                    # Ed25519; verifiers accept no other algorithm
+    jwks-path: /.well-known/jwks.json   # where an issuer serves its public keys
+    key-id: rfc7638-thumbprint          # header "kid": RFC 7638 thumbprint of the signing key's public JWK
+    # Claims every token carries. Backends may add claims of their own; verifiers ignore unknown ones.
+    claims:
+      issuer: iss
+      subject: sub                      # the user ID, a UUID string
+      expires-at: exp
+      issued-at: iat
+      token-type: token_type
+      session-id: sid                   # the login the token belongs to; only the issuer can tell whether it is still alive
+    refresh-token-id: jti               # carried by refresh tokens only; changes every time the token is exchanged
+    token-types:
+      access: access
+      refresh: refresh
+    # Tokens signed by each implementation with one key generated for this file; its private half
+    # was discarded, and the tokens are only valid for a verifier that trusts `jwk` and expects
+    # `issuer`, which no deployment does. The backend's tests verify all of them, read `subject`
+    # and the token type back, and check that a verifier with another key or issuer rejects them.
+    test-vectors:
+      issuer: contract-test
+      subject: 0190a6f0-0000-7000-8000-000000000001
+      session-id: 0190a6f0-0000-7000-8000-0000000000aa
+      refresh-token-id: 0190a6f0-0000-7000-8000-0000000000bb
+      issued-at: 1767225600             # 2026-01-01T00:00:00Z
+      expires-at: 4102444800            # 2100-01-01T00:00:00Z
+      jwk:
+        kty: OKP
+        crv: Ed25519
+        x: 3pu9VOlXzujTqT5Ehqe7n6H-JltloM-YTXBvuVhuqFU
+        kid: oJGSp_4lyHIEI_-l3geJ1eXB7FtcBmHLIG_T-sUmsbM
+        use: sig
+        alg: EdDSA
+      tokens:
+        - signed-by: go
+          token-type: access
+          token: eyJhbGciOiJFZERTQSIsImtpZCI6Im9KR1NwXzRseUhJRUlfLWwzZ2VKMWVYQjdGdGNCbUhMSUdfVC1zVW1zYk0iLCJ0eXAiOiJKV1QifQ.eyJ0b2tlbl90eXBlIjoiYWNjZXNzIiwic2lkIjoiMDE5MGE2ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGFhIiwiaXNzIjoiY29udHJhY3QtdGVzdCIsInN1YiI6IjAxOTBhNmYwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImV4cCI6NDEwMjQ0NDgwMCwiaWF0IjoxNzY3MjI1NjAwLCJ3YWxsZXRfYWRkcmVzcyI6IjB4NTI5MDg0MDAwOTg1Mjc4ODZlMGY3MDMwMDY5ODU3ZDJlNDE2OWVlNyJ9.UrKjjfrxkMjeACktR-49KcMtWLBHp6NE1DmkyC4VAtVZtRxKCXJ2FlDgilGiOsXafqis2OBIwJWEkttn6idPBQ
+        - signed-by: go
+          token-type: refresh
+          token: eyJhbGciOiJFZERTQSIsImtpZCI6Im9KR1NwXzRseUhJRUlfLWwzZ2VKMWVYQjdGdGNCbUhMSUdfVC1zVW1zYk0iLCJ0eXAiOiJKV1QifQ.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsInNpZCI6IjAxOTBhNmYwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDBhYSIsImlzcyI6ImNvbnRyYWN0LXRlc3QiLCJzdWIiOiIwMTkwYTZmMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6MTc2NzIyNTYwMCwianRpIjoiMDE5MGE2ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGJiIiwid2FsbGV0X2FkZHJlc3MiOiIweDUyOTA4NDAwMDk4NTI3ODg2ZTBmNzAzMDA2OTg1N2QyZTQxNjllZTcifQ.sj6FEVLuKSZjW27SO1ljR0nQNTzIWFgZUn78BSc-CfJzceWg9e___2OoQLEkOU7J_Pkp7_N9RvFeRLES5sRMAw
+        - signed-by: python
+          token-type: access
+          token: eyJhbGciOiJFZERTQSIsImtpZCI6Im9KR1NwXzRseUhJRUlfLWwzZ2VKMWVYQjdGdGNCbUhMSUdfVC1zVW1zYk0iLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJjb250cmFjdC10ZXN0Iiwic3ViIjoiMDE5MGE2ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjQxMDI0NDQ4MDAsInRva2VuX3R5cGUiOiJhY2Nlc3MiLCJzaWQiOiIwMTkwYTZmMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwYWEifQ._tqrHppz4tMvTMVkbOeUzE6rqVPHzbovCPlhzYy8Qqyz9fC92-7NkyKtBTgPK3NKot4fP3Yt3L0YLur6acYLBw
+        - signed-by: python
+          token-type: refresh
+          token: eyJhbGciOiJFZERTQSIsImtpZCI6Im9KR1NwXzRseUhJRUlfLWwzZ2VKMWVYQjdGdGNCbUhMSUdfVC1zVW1zYk0iLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJjb250cmFjdC10ZXN0Iiwic3ViIjoiMDE5MGE2ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjQxMDI0NDQ4MDAsInRva2VuX3R5cGUiOiJyZWZyZXNoIiwic2lkIjoiMDE5MGE2ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGFhIiwianRpIjoiMDE5MGE2ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGJiIn0.pLP_1JqDFxDFUsH3PLQQ-PKhdwqirvWoQ6YVygPUncaBE4NIXDwAN-tJvLaYNQRpVtM1Us5t4isdX4hvrT78DA
+  # Wallet login: the message a wallet signs is built by the server in the EIP-4361 layout.
+  wallet-login:
+    message-format: eip-4361            # Sign-In with Ethereum
+    signature: eip-191                  # personal_sign
+    # One message with the fields it is built from and a real signature of it (made with a wallet key
+    # generated for this file and discarded). The backend's tests build the message from the fields
+    # and get exactly `message`, verify `signature` against `address`, and reject it for a changed message.
+    test-vector:
+      domain: app.example.com
+      address: "0x0c410Bcf5494dca43FF921C22eDbAc403c4292A9"
+      statement: Sign in to the app.
+      uri: https://app.example.com
+      chain-id: 1
+      nonce: 5f2a9c1e7b3d4a6f8c0e1d2b3a4f5e6d
+      issued-at: "2026-01-01T00:00:00Z"
+      expires-at: "2026-01-01T00:05:00Z"
+      message: "app.example.com wants you to sign in with your Ethereum account:\n0x0c410Bcf5494dca43FF921C22eDbAc403c4292A9\n\nSign in to the app.\n\nURI: https://app.example.com\nVersion: 1\nChain ID: 1\nNonce: 5f2a9c1e7b3d4a6f8c0e1d2b3a4f5e6d\nIssued At: 2026-01-01T00:00:00Z\nExpiration Time: 2026-01-01T00:05:00Z"
+      signature: "0x47f8fe9e5a6521eba6fec65dba12ccc262291e2075a79dc3e4d63e39b5dff2203ab2ad9a751eed896ddb4acf94dac2ccc4914ef6cb292f0bc310ff0b8bec5f591b"
+  # How a request that fails validation (body, query or path parameters) is answered.
+  validation-error:
+    status: 400
+    reason: INVALID_REQUEST
+  # Query parameters of paginated list endpoints; their response body is PageResponse.
+  pagination:
+    page-param: page
+    page-size-param: page_size
+    default-page-size: 20
+  # Features that not every backend offers. A backend serves either every operation of a
+  # feature, at exactly these methods and paths, or none of them; no other path may contain
+  # the feature's segment. Path parameter names are free.
+  optional-features:
+    api-keys:
+      segment: api-keys
+      operations:
+        - POST /api/v1/api-keys
+        - GET /api/v1/api-keys
+        - PUT /api/v1/api-keys/{id}/revoke
+        - DELETE /api/v1/api-keys/{id}
+    # Passkeys (WebAuthn) as an additional way to sign in to an existing account.
+    passkeys:
+      segment: passkeys
+      operations:
+        - POST /api/v1/passkeys/registration/options
+        - POST /api/v1/passkeys
+        - GET /api/v1/passkeys
+        - DELETE /api/v1/passkeys/{id}
+        - POST /api/v1/auth/passkey/options
+        - POST /api/v1/auth/passkey/login
+    # Model Context Protocol endpoint for AI agents (streamable HTTP, stateless), and the OAuth 2.1
+    # authorization server its clients get their tokens from (see mcp-oauth below).
+    mcp:
+      segment: mcp
+      operations:
+        - POST /mcp
+        - GET /.well-known/oauth-protected-resource
+        - GET /.well-known/oauth-protected-resource/mcp
+        - GET /.well-known/oauth-authorization-server
+        - GET /oauth/authorize
+        - POST /oauth/authorize
+        - POST /oauth/token
+  # OAuth 2.1 authorization of the MCP endpoint (MCP authorization, revision 2026-07-28). The backend
+  # is its own authorization server, for public clients: authorization code with PKCE, no
+  # registration endpoint. The resource identifier, and the "aud" of the tokens, is the
+  # authorization server's issuer followed by resource-path.
+  mcp-oauth:
+    scope: mcp
+    resource-path: /mcp
+    access-token-type: mcp_access       # "token_type" claim; such a token opens the MCP endpoint only
+    refresh-token-type: mcp_refresh
+    code-challenge-method: S256
+    # Query parameter the authorization endpoint adds when it sends a browser without a session to
+    # the frontend's sign-in page: the full URL of the authorization request to come back to.
+    login-return-parameter: return_to
+    # A PKCE verifier and its S256 challenge (RFC 7636, appendix B). Every backend's tests accept
+    # the pair and reject the challenge for any other verifier.
+    pkce-test-vector:
+      code-verifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+      code-challenge: E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+  # Errors follow Google's API error model (AIP-193). Every error response carries one ErrorInfo
+  # detail with this type URL and domain; its reason names the specific cause.
+  errors:
+    domain: dexter
+    error-info-type: type.googleapis.com/google.rpc.ErrorInfo
+    # The reasons every backend uses, with the canonical status and the HTTP status code each is
+    # answered with. Clients branch and key translations on the reason: never rename or reuse one.
+    reasons:
+      INVALID_REQUEST: { status: INVALID_ARGUMENT, http: 400 }
+      UNAUTHENTICATED: { status: UNAUTHENTICATED, http: 401 }
+      PERMISSION_DENIED: { status: PERMISSION_DENIED, http: 403 }
+      NOT_FOUND: { status: NOT_FOUND, http: 404 }
+      ALREADY_EXISTS: { status: ALREADY_EXISTS, http: 409 }
+      RATE_LIMIT_EXCEEDED: { status: RESOURCE_EXHAUSTED, http: 429 }
+      INTERNAL_ERROR: { status: INTERNAL, http: 500 }
+
+paths:
+  /health:
+    get:
+      summary: 健康检查
+      responses:
+        "200":
+          description: 所有依赖可达
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: 至少一个依赖不可达
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /.well-known/jwks.json:
+    get:
+      summary: 验签用的公钥（JWK Set）
+      responses:
+        "200":
+          description: 签发方当前信任的公钥；轮换密钥期间同时列出新旧两把
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JWKSResponse"
+
+  /api/v1/auth/wallet/nonce:
+    post:
+      summary: 获取钱包签名用的 nonce
+      responses:
+        default:
+          description: 见后端自己的接口文档
+
+  /api/v1/auth/wallet/login:
+    post:
+      summary: 钱包登录，通过 Cookie 下发 token
+      responses:
+        default:
+          description: 见后端自己的接口文档
+
+  /api/v1/auth/refresh:
+    post:
+      summary: 用 refresh token Cookie 续期
+      responses:
+        default:
+          description: 见后端自己的接口文档
+
+  /api/v1/auth/logout:
+    post:
+      summary: 登出：结束当前会话并清除认证 Cookie
+      responses:
+        default:
+          description: 见后端自己的接口文档
+
+  /api/v1/auth/logout-all:
+    post:
+      summary: 结束当前用户的全部会话
+      responses:
+        default:
+          description: 见后端自己的接口文档
+
+  /api/v1/auth/me:
+    get:
+      summary: 当前登录用户
+      responses:
+        default:
+          description: 见后端自己的接口文档
+
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+
+    ErrorDetail:
+      type: object
+      required: [code, message, status, details]
+      properties:
+        code:
+          type: integer
+          description: HTTP 状态码，与响应行一致
+        message:
+          type: string
+          description: 面向开发者的英文说明
+        status:
+          type: string
+          description: 规范状态名（google.rpc.Code），如 `NOT_FOUND`
+        details:
+          type: array
+          description: 机器可读的细节；总是带一个 `ErrorInfo`
+          items:
+            $ref: "#/components/schemas/ErrorInfo"
+
+    ErrorInfo:
+      type: object
+      description: google.rpc.ErrorInfo，错误的稳定标识
+      required: ["@type", reason, domain]
+      properties:
+        "@type":
+          type: string
+          enum: [type.googleapis.com/google.rpc.ErrorInfo]
+        reason:
+          type: string
+          description: 具体原因，UPPER_SNAKE_CASE，如 `USER_NOT_FOUND`；客户端按它分支和查翻译表
+        domain:
+          type: string
+          description: reason 所属的系统
+
+    HealthResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        checks:
+          type: object
+          description: 探针名 → 是否可达
+          additionalProperties:
+            type: boolean
+
+    JWKSResponse:
+      type: object
+      description: JWK Set（RFC 7517）
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/JWK"
+
+    JWK:
+      type: object
+      description: 一把 Ed25519 公钥（RFC 8037）
+      required: [kty, crv, x, kid, use, alg]
+      properties:
+        kty:
+          type: string
+          enum: [OKP]
+        crv:
+          type: string
+          enum: [Ed25519]
+        x:
+          type: string
+          description: 公钥，base64url 无填充
+        kid:
+          type: string
+          description: 密钥 ID：公钥的 RFC 7638 指纹，与令牌头部的 `kid` 对应
+        use:
+          type: string
+          enum: [sig]
+        alg:
+          type: string
+          enum: [EdDSA]
+
+    PageResponse:
+      type: object
+      required: [list, total, page, page_size]
+      properties:
+        list:
+          type: array
+          description: 当前页的数据；没有数据时是空数组，不是 null
+          items: {}
+        total:
+          type: integer
+          description: 符合条件的总条数
+        page:
+          type: integer
+          description: 当前页码，从 1 开始
+        page_size:
+          type: integer
+          description: 每页条数

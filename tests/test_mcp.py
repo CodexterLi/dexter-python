@@ -1,0 +1,511 @@
+"""The MCP endpoint for AI agents, driven by the SDK's own client against the ASGI app in memory."""
+
+import json
+import uuid
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx2
+import pytest
+from fastapi import FastAPI
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from app.api import dependencies
+from app.config.settings import settings
+from app.core.exceptions import register_exception_handlers
+from app.core.tracing import http_telemetry
+from services.auth.api.dependencies import get_auth_service, get_oauth_service
+from services.auth.api.mcp import MCP_PATH, TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS
+from services.auth.api.router import build_api_router
+from services.auth.config import Settings as AuthSettings
+from services.auth.models.api_key import ApiKey
+from services.auth.models.user import User
+from services.auth.security import ACCESS_TOKEN_COOKIE_NAME
+from services.auth.services import InvalidTokenException
+from services.auth.services.oauth import OAuthConfig
+
+ErrorBody = Callable[[int, str, str, str], dict[str, Any]]
+
+CREATED = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+ALICE = User(
+    id=uuid.uuid7(),
+    username="alice",
+    email="alice@example.com",
+    is_active=True,
+    hashed_password="bcrypt-hash-of-alice",
+    totp_secret="totp-secret-of-alice",
+    created_at=CREATED,
+)
+BOB = User(
+    id=uuid.uuid7(),
+    username="0xbbbb...bbbb",
+    email="bob@wallet.local",
+    wallet_address="0x" + "b" * 40,
+    is_active=True,
+    created_at=CREATED,
+)
+CAROL = User(id=uuid.uuid7(), username="carol", email="carol@example.com", is_active=False, created_at=CREATED)
+
+# How an agent proves whom it acts for: an API key and its secret, or an OAuth access token
+# the user granted it. SESSION_TOKENS are what a browser holds after a login: no agent's credential.
+API_KEYS = {"dk_alice": ("alice-secret", ALICE), "dk_bob": ("bob-secret", BOB)}
+TOKENS = {"alice-token": ALICE, "bob-token": BOB}
+SESSION_TOKENS = {"alice-session": ALICE}
+
+ISSUER = "https://api.example.com"
+CHALLENGE = f'resource_metadata="{ISSUER}/.well-known/oauth-protected-resource/mcp", scope="mcp"'
+
+ALICE_KEYS = [
+    ApiKey(
+        id=uuid.uuid7(),
+        user_id=ALICE.id,
+        name="ci",
+        key="dk_alice",
+        secret_hash="bcrypt-hash-of-the-ci-secret",
+        is_active=True,
+        expires_at=CREATED + timedelta(days=30),
+        last_used_at=CREATED + timedelta(hours=1),
+        created_at=CREATED,
+    ),
+    ApiKey(
+        id=uuid.uuid7(),
+        user_id=ALICE.id,
+        name="laptop",
+        key="dk_alice_laptop",
+        secret_hash="bcrypt-hash-of-the-laptop-secret",
+        is_active=False,
+        created_at=CREATED,
+    ),
+]
+
+
+class FakeAuthService:
+    """Stands in for AuthService: who a credential belongs to, and each user's API keys."""
+
+    def __init__(self) -> None:
+        self.keys: dict[uuid.UUID, list[ApiKey]] = {ALICE.id: ALICE_KEYS, BOB.id: []}
+        self.storage_error: Exception | None = None  # raised while authenticating when set
+        self.list_error: Exception | None = None  # raised while listing API keys when set
+
+    async def authenticate(self, access_token: str) -> User:
+        if access_token not in SESSION_TOKENS:
+            raise InvalidTokenException()
+        return SESSION_TOKENS[access_token]
+
+    async def authenticate_api_key(self, key: str, secret: str) -> User:
+        if self.storage_error is not None:
+            raise self.storage_error
+        expected_secret, user = API_KEYS.get(key, (None, None))
+        if user is None or secret != expected_secret:
+            raise ValueError("Invalid API secret")
+        return user
+
+    async def list_api_keys(self, user_id: uuid.UUID) -> list[ApiKey]:
+        if self.list_error is not None:
+            raise self.list_error
+        return self.keys[user_id]
+
+
+class FakeOAuthService:
+    """Stands in for OAuthService: which user an OAuth access token was granted by."""
+
+    config = OAuthConfig(
+        issuer=ISSUER, login_url="https://app.example.com/login", client_metadata_documents=False, clients={}
+    )
+
+    def __init__(self, auth_service: FakeAuthService) -> None:
+        self.auth_service = auth_service
+
+    async def authenticate(self, access_token: str) -> User:
+        if self.auth_service.storage_error is not None:
+            raise self.auth_service.storage_error
+        if access_token not in TOKENS:
+            raise InvalidTokenException()
+        return TOKENS[access_token]
+
+
+@pytest.fixture
+def service() -> FakeAuthService:
+    return FakeAuthService()
+
+
+def _app(service: FakeAuthService, *, mcp_enabled: bool = True, oauth_enabled: bool = True) -> FastAPI:
+    app = FastAPI(telemetry=http_telemetry())
+    register_exception_handlers(app)
+    app.include_router(build_api_router(mcp_enabled=mcp_enabled, oauth_enabled=oauth_enabled))
+    app.dependency_overrides[get_auth_service] = lambda: service
+    app.dependency_overrides[get_oauth_service] = lambda: FakeOAuthService(service)
+    return app
+
+
+@pytest.fixture
+def app(service: FakeAuthService) -> FastAPI:
+    return _app(service)
+
+
+def _http(app: FastAPI, headers: dict[str, str] | None = None) -> httpx2.AsyncClient:
+    """An HTTP client that talks to the app in memory; server errors come back as responses."""
+    transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+    return httpx2.AsyncClient(transport=transport, base_url="http://testserver", headers=headers)
+
+
+@asynccontextmanager
+async def _agent(app: FastAPI, headers: dict[str, str]) -> AsyncIterator[Client]:
+    """An MCP client connected to the endpoint with the given credentials."""
+    http = _http(app, headers)
+    async with http, Client(streamable_http_client(f"http://testserver{MCP_PATH}", http_client=http)) as client:
+        yield client
+
+
+def _key(name: str, secret: str) -> dict[str, str]:
+    return {"X-Api-Key": name, "X-Api-Secret": secret}
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _call(method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A JSON-RPC request as a raw client would send it."""
+    return {"jsonrpc": "2.0", "id": 1, "method": method} | ({"params": params} if params is not None else {})
+
+
+RAW_HEADERS = {"Accept": "application/json, text/event-stream"}
+
+ALICE_AS = {"api-key": _key("dk_alice", "alice-secret"), "bearer-token": _bearer("alice-token")}
+BOB_AS = {"api-key": _key("dk_bob", "bob-secret"), "bearer-token": _bearer("bob-token")}
+
+
+# ============ Tools ============
+
+
+@pytest.mark.asyncio
+async def test_tools_are_listed_with_descriptions_and_read_only_hints(app: FastAPI) -> None:
+    async with _agent(app, ALICE_AS["api-key"]) as agent:
+        tools = {tool.name: tool for tool in (await agent.list_tools()).tools}
+
+    assert set(tools) == {TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS} == {"get_current_user", "list_api_keys"}
+    assert tools["get_current_user"].description == "Return the account the caller is authenticated as."
+    assert tools["list_api_keys"].description == "List the caller's API keys. Secrets are never included."
+    for tool in tools.values():
+        assert tool.annotations is not None and tool.annotations.read_only_hint is True, tool.name
+        # Neither takes input: there is no argument through which a caller could name a user.
+        assert tool.input_schema.get("properties", {}) == {}, tool.name
+        assert tool.output_schema is not None, tool.name
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["api-key", "bearer-token"])
+async def test_tools_act_for_the_authenticated_user(app: FastAPI, how: str) -> None:
+    for caller, credentials, other in ((ALICE, ALICE_AS[how], BOB), (BOB, BOB_AS[how], ALICE)):
+        async with _agent(app, credentials) as agent:
+            result = await agent.call_tool(TOOL_GET_CURRENT_USER, {})
+
+            assert not result.is_error
+            assert result.structured_content["id"] == str(caller.id)
+            assert result.structured_content["username"] == caller.username
+
+            # An argument naming another user changes nothing: the tools take no
+            # input, so the call is refused or the argument ignored, never obeyed.
+            for arguments in ({"user_id": str(other.id)}, {"id": str(other.id)}, {"username": other.username}):
+                for tool in (TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS):
+                    named = await agent.call_tool(tool, arguments)
+                    answer = named.model_dump_json()
+                    assert str(other.id) not in answer, f"{tool} answered for the user named in an argument"
+                    assert other.username not in answer
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_describes_the_account_and_leaves_out_what_has_no_value(app: FastAPI) -> None:
+    async with _agent(app, ALICE_AS["api-key"]) as agent:
+        alice = (await agent.call_tool(TOOL_GET_CURRENT_USER, {})).structured_content
+    async with _agent(app, BOB_AS["api-key"]) as agent:
+        bob = (await agent.call_tool(TOOL_GET_CURRENT_USER, {})).structured_content
+
+    # Alice has no wallet: the field is absent, not null.
+    assert alice == {
+        "id": str(ALICE.id),
+        "username": "alice",
+        "email": "alice@example.com",
+        "is_active": True,
+        "created_at": "2026-01-02T03:04:05Z",
+    }
+    assert bob["wallet_address"] == "0x" + "b" * 40
+
+
+@pytest.mark.asyncio
+async def test_list_api_keys_lists_the_callers_keys_without_secrets(app: FastAPI) -> None:
+    async with _agent(app, ALICE_AS["bearer-token"]) as agent:
+        result = await agent.call_tool(TOOL_LIST_API_KEYS, {})
+
+    assert not result.is_error
+    assert result.structured_content == {
+        "api_keys": [
+            {
+                "id": str(ALICE_KEYS[0].id),
+                "name": "ci",
+                "key": "dk_alice",
+                "is_active": True,
+                "expires_at": "2026-02-01T03:04:05Z",
+                "last_used_at": "2026-01-02T04:04:05Z",
+                "created_at": "2026-01-02T03:04:05Z",
+            },
+            # Never expires and was never used: both fields are absent, not null.
+            {
+                "id": str(ALICE_KEYS[1].id),
+                "name": "laptop",
+                "key": "dk_alice_laptop",
+                "is_active": False,
+                "created_at": "2026-01-02T03:04:05Z",
+            },
+        ]
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_api_keys_of_a_user_without_keys_is_an_empty_list(app: FastAPI) -> None:
+    async with _agent(app, BOB_AS["api-key"]) as agent:
+        result = await agent.call_tool(TOOL_LIST_API_KEYS, {})
+
+    assert result.structured_content == {"api_keys": []}
+
+
+@pytest.mark.asyncio
+async def test_results_never_carry_secrets(app: FastAPI) -> None:
+    async with _agent(app, ALICE_AS["api-key"]) as agent:
+        answers = [
+            (await agent.call_tool(tool, {})).model_dump_json() for tool in (TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS)
+        ]
+
+    for answer in answers:
+        for forbidden in ("bcrypt-hash", "totp-secret", "alice-secret", "secret_hash", "hashed_password", "totp"):
+            assert forbidden not in answer
+
+
+@pytest.mark.asyncio
+async def test_tool_failure_does_not_leak_the_cause(app: FastAPI, service: FakeAuthService) -> None:
+    service.list_error = RuntimeError("asyncpg: connection refused (10.0.0.5:5432)")
+
+    async with _agent(app, ALICE_AS["api-key"]) as agent:
+        result = await agent.call_tool(TOOL_LIST_API_KEYS, {})
+
+    answer = result.model_dump_json()
+    assert result.is_error
+    assert "The request could not be completed; try again later" in answer
+    for leaked in ("asyncpg", "10.0.0.5", "connection refused", "RuntimeError"):
+        assert leaked not in answer
+
+
+# ============ Tracing ============
+
+
+@pytest.mark.asyncio
+async def test_tool_call_is_a_span_inside_the_trace_of_its_http_request(
+    app: FastAPI, spans: InMemorySpanExporter
+) -> None:
+    async with _agent(app, ALICE_AS["api-key"]) as agent:
+        spans.clear()
+        await agent.call_tool(TOOL_GET_CURRENT_USER, {})
+
+    finished = spans.get_finished_spans()
+    (tool,) = (span for span in finished if span.name == f"tools/call {TOOL_GET_CURRENT_USER}")
+    (client_call,) = (span for span in finished if span.name == f"MCP send tools/call {TOOL_GET_CURRENT_USER}")
+    requests = {span.context.span_id: span for span in finished if span.name == f"POST {MCP_PATH}"}
+    # The tool call is a child of the HTTP request that carried it: one request, one
+    # trace, and the log records of the call point at it.
+    request = requests[tool.parent.span_id]
+    assert tool.context.trace_id == request.context.trace_id
+    assert tool.attributes["gen_ai.tool.name"] == TOOL_GET_CURRENT_USER
+    # The SDK's client opens a trace of its own and names it in the message's `_meta`;
+    # it must not pull the tool call out of the request's trace.
+    assert client_call.context.trace_id != request.context.trace_id
+
+
+# ============ What a raw JSON-RPC client sees ============
+
+
+@pytest.mark.asyncio
+async def test_each_post_is_a_complete_exchange_answered_with_json(app: FastAPI) -> None:
+    # Stateless: no initialize handshake and no session ID are needed, so any worker can serve any request.
+    async with _http(app, ALICE_AS["api-key"] | RAW_HEADERS) as http:
+        listed = await http.post(MCP_PATH, json=_call("tools/list"))
+        called = await http.post(MCP_PATH, json=_call("tools/call", {"name": "get_current_user", "arguments": {}}))
+        notified = await http.post(MCP_PATH, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    assert listed.status_code == 200
+    assert listed.headers["content-type"] == "application/json"
+    assert "mcp-session-id" not in listed.headers
+    assert [tool["name"] for tool in listed.json()["result"]["tools"]] == ["get_current_user", "list_api_keys"]
+
+    result = called.json()["result"]
+    assert called.json()["id"] == 1
+    assert result["isError"] is False
+    # The typed result is in structuredContent; content carries the same JSON as text.
+    assert result["structuredContent"]["id"] == str(ALICE.id)
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+
+    assert (notified.status_code, notified.content) == (202, b"")
+
+
+@pytest.mark.asyncio
+async def test_only_post_is_served(app: FastAPI) -> None:
+    async with _http(app, ALICE_AS["api-key"] | RAW_HEADERS) as http:
+        response = await http.get(MCP_PATH)
+
+    assert response.status_code == 405
+
+
+# ============ Authentication ============
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({}, id="no-credentials"),
+        pytest.param(_bearer("not-a-token"), id="invalid-token"),
+        # What a browser holds after a login was never granted to an agent: it opens
+        # nothing here, as a bearer token or as a cookie, and so does a granted token in a cookie.
+        pytest.param(_bearer("alice-session"), id="session-token"),
+        pytest.param({"Cookie": f"{ACCESS_TOKEN_COOKIE_NAME}=alice-session"}, id="session-cookie"),
+        pytest.param({"Cookie": f"{ACCESS_TOKEN_COOKIE_NAME}=alice-token"}, id="granted-token-in-a-cookie"),
+        pytest.param({"Authorization": "MCP alice-token"}, id="not-a-bearer-scheme"),
+        pytest.param(_key("dk_alice", "wrong"), id="wrong-api-secret"),
+        pytest.param(_key("dk_nobody", "alice-secret"), id="unknown-api-key"),
+        pytest.param({"X-Api-Key": "dk_alice"}, id="api-key-without-its-secret"),
+        # A request that names an API key is judged on that key alone: a valid
+        # token alongside must not rescue it.
+        pytest.param(_key("dk_alice", "wrong") | _bearer("alice-token"), id="wrong-api-secret-with-a-valid-token"),
+        pytest.param(
+            {"X-Api-Key": "dk_alice"} | _bearer("alice-token"), id="api-key-without-secret-with-a-valid-token"
+        ),
+    ],
+)
+async def test_credential_problems_are_401(app: FastAPI, headers: dict[str, str]) -> None:
+    async with _http(app, headers | RAW_HEADERS) as http:
+        response = await http.post(MCP_PATH, json=_call("tools/call", {"name": "get_current_user", "arguments": {}}))
+
+    assert response.status_code == 401
+    error = response.json()["error"]
+    assert (error["code"], error["status"], error["details"][0]["reason"]) == (
+        401,
+        "UNAUTHENTICATED",
+        "UNAUTHENTICATED",
+    )
+    assert str(ALICE.id) not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "credentials", [ALICE_AS["api-key"], ALICE_AS["bearer-token"]], ids=["api-key", "bearer-token"]
+)
+async def test_storage_failure_while_authenticating_is_a_server_error_not_a_401(
+    app: FastAPI, service: FakeAuthService, credentials: dict[str, str], error_body: ErrorBody
+) -> None:
+    service.storage_error = ConnectionError("redis: connection refused")
+
+    async with _http(app, credentials | RAW_HEADERS) as http:
+        response = await http.post(MCP_PATH, json=_call("tools/list"))
+
+    assert response.status_code == 500
+    assert response.json() == error_body(500, "INTERNAL", "INTERNAL_ERROR", "Internal server error")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headers", "challenge", "message"),
+    [
+        # No credentials at all: say where to get some, and nothing else.
+        pytest.param({}, f"Bearer {CHALLENGE}", "missing access token", id="no-credentials"),
+        pytest.param(
+            _bearer("not-a-token"),
+            f'Bearer error="invalid_token", {CHALLENGE}',
+            "invalid or expired access token",
+            id="refused-token",
+        ),
+        # A request that named an API key is not about OAuth: no challenge.
+        pytest.param(_key("dk_alice", "wrong"), None, "Invalid API secret", id="wrong-api-secret"),
+    ],
+)
+async def test_401_tells_a_client_where_to_get_a_token(
+    app: FastAPI, error_body: ErrorBody, headers: dict[str, str], challenge: str | None, message: str
+) -> None:
+    async with _http(app, headers | RAW_HEADERS) as http:
+        response = await http.post(MCP_PATH, json=_call("tools/list"))
+
+    assert response.status_code == 401
+    assert response.json() == error_body(401, "UNAUTHENTICATED", "UNAUTHENTICATED", message)
+    assert response.headers.get("WWW-Authenticate") == challenge
+
+
+# ============ Switch and rate limit ============
+
+
+@pytest.mark.asyncio
+async def test_endpoint_is_absent_when_switched_off(service: FakeAuthService) -> None:
+    switched_off, switched_on = _app(service, mcp_enabled=False), _app(service, mcp_enabled=True)
+
+    async with _http(switched_off, ALICE_AS["api-key"] | RAW_HEADERS) as http:
+        absent = await http.post(MCP_PATH, json=_call("tools/list"))
+    async with _http(switched_on, ALICE_AS["api-key"] | RAW_HEADERS) as http:
+        present = await http.post(MCP_PATH, json=_call("tools/list"))
+
+    assert absent.status_code == 404
+    assert MCP_PATH not in switched_off.openapi()["paths"]
+    assert present.status_code == 200
+    assert "post" in switched_on.openapi()["paths"][MCP_PATH]
+
+
+def test_endpoint_is_switched_on_by_default() -> None:
+    assert AuthSettings.model_fields["MCP_ENABLED"].default is True
+    assert AuthSettings.model_fields["MCP_OAUTH_ENABLED"].default is True
+
+
+@pytest.mark.asyncio
+async def test_without_oauth_the_endpoint_takes_api_keys_only(service: FakeAuthService, error_body: ErrorBody) -> None:
+    api_keys_only = _app(service, oauth_enabled=False)
+
+    async with _http(api_keys_only, RAW_HEADERS) as http:
+        by_key = await http.post(MCP_PATH, json=_call("tools/list"), headers=ALICE_AS["api-key"])
+        by_token = await http.post(MCP_PATH, json=_call("tools/list"), headers=ALICE_AS["bearer-token"])
+        metadata = await http.get("/.well-known/oauth-protected-resource/mcp")
+        token = await http.post("/oauth/token", data={"grant_type": "authorization_code"})
+
+    assert by_key.status_code == 200
+    assert by_token.status_code == 401
+    assert by_token.json() == error_body(401, "UNAUTHENTICATED", "UNAUTHENTICATED", "missing X-Api-Key or X-Api-Secret")
+    # Nowhere to send a client: there is no authorization server.
+    assert "WWW-Authenticate" not in by_token.headers
+    assert (metadata.status_code, token.status_code) == (404, 404)
+    assert [path for path in api_keys_only.openapi()["paths"] if "oauth" in path] == []
+
+
+@pytest.mark.asyncio
+async def test_requests_count_against_the_general_rate_limit(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    counts: Counter[tuple[str, str]] = Counter()
+
+    class Limiter:
+        async def allow(self, rule: str, client: str, limit: int, window: timedelta) -> tuple[bool, timedelta]:
+            counts[rule, client] += 1
+            return counts[rule, client] <= limit, timedelta(seconds=30)
+
+    monkeypatch.setattr(dependencies, "get_rate_limiter", Limiter)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_API_REQUESTS", 2)
+
+    async with _http(app, RAW_HEADERS) as http:
+        # Counted before authentication: a flood of bad credentials is limited too.
+        statuses = [(await http.post(MCP_PATH, json=_call("tools/list"))).status_code for _ in range(3)]
+        limited = await http.post(MCP_PATH, json=_call("tools/list"), headers=ALICE_AS["api-key"])
+
+    assert statuses == [401, 401, 429]
+    assert limited.status_code == 429
+    assert limited.json()["error"]["details"][0]["reason"] == "RATE_LIMIT_EXCEEDED"
+    assert limited.headers["Retry-After"] == "30"
+    assert set(counts) == {("api", "127.0.0.1")}

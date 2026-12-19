@@ -1,0 +1,55 @@
+# Traefik static configuration - single-host deployment
+# All services run on the same machine
+
+api:
+  dashboard: true
+  insecure: false
+
+# /ping on the internal entrypoint (port 8080); required by the container healthcheck (traefik healthcheck)
+ping: {}
+
+log:
+  level: INFO
+  format: json
+
+accessLog:
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+      names:
+        User-Agent: keep
+        X-Request-ID: keep
+        X-Forwarded-For: keep
+
+# Entry point configuration
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: letsencrypt
+
+# Let's Encrypt certificate configuration
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: admin@example.com  # TODO: replace with the operator's mailbox before the first deploy
+      storage: /letsencrypt/acme.json
+      httpChallenge:
+        entryPoint: web
+
+# Provider configuration - services are defined in a file
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yaml
+    watch: true

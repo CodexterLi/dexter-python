@@ -1,0 +1,52 @@
+# Single-host deployment - API of the auth service
+# Deployed independently, can be updated on its own. Another service's API is a copy of
+# this directory with its own command (services.<name>.main:app) and a traefik route (deploy/README.md).
+#
+# Runtime configuration comes from ./.env: compose reads it for interpolation (IMAGE_REPO,
+# IMAGE_TAG) and env_file passes every variable into the container, where pydantic-settings
+# picks them up. .env is git-ignored; copy .env.example on the server and fill in secrets.
+
+name: dexter-api
+
+services:
+  api:
+    image: ${IMAGE_REPO:-dexter-python}:${IMAGE_TAG:-latest}
+    container_name: dexter-api
+    restart: unless-stopped
+    expose:
+      - "8000"  # HTTP (reverse-proxied by traefik, never published on the host)
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Singapore
+    # One process per container: scale out with more containers instead of uvicorn --workers.
+    # Proxy headers are trusted because port 8000 is only reachable from the internal
+    # network (traefik). Rate limiting depends on them: without the forwarded client
+    # address every client would share traefik's address and its one counter.
+    command:
+      - uvicorn
+      - services.auth.main:app
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --proxy-headers
+      - "--forwarded-allow-ips=*"
+    networks:
+      - dexter-network
+    healthcheck:
+      # python:slim ships neither curl nor wget, so probe with the stdlib.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  dexter-network:
+    name: dexter-network
+    external: true  # use the existing network (created by traefik)

@@ -1,0 +1,195 @@
+{
+  "components": {
+    "schemas": {
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "description": "HTTP status code, the same as the response status line",
+            "type": "integer"
+          },
+          "details": {
+            "description": "Machine-readable details; always carries one ErrorInfo",
+            "items": {
+              "$ref": "#/components/schemas/ErrorInfo"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Developer-facing explanation, in English",
+            "type": "string"
+          },
+          "status": {
+            "description": "Canonical status (google.rpc.Code name), e.g. NOT_FOUND",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "status",
+          "details"
+        ],
+        "title": "ErrorDetail",
+        "type": "object"
+      },
+      "ErrorInfo": {
+        "description": "google.rpc.ErrorInfo: the stable identity of an error",
+        "properties": {
+          "@type": {
+            "enum": [
+              "type.googleapis.com/google.rpc.ErrorInfo"
+            ],
+            "type": "string"
+          },
+          "domain": {
+            "description": "The system the reason belongs to",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Specific cause in UPPER_SNAKE_CASE; clients branch and key translations on it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "@type",
+          "reason",
+          "domain"
+        ],
+        "title": "ErrorInfo",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "GreetingResponse": {
+        "description": "Who the caller is, as this service knows it.",
+        "properties": {
+          "message": {
+            "description": "A greeting",
+            "title": "Message",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "ID of the signed-in user",
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "message"
+        ],
+        "title": "GreetingResponse",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "description": "Health check response.",
+        "properties": {
+          "checks": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Dependency name to reachability",
+            "title": "Checks",
+            "type": "object"
+          },
+          "status": {
+            "description": "ok when every dependency is reachable",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Business service template",
+    "title": "Example Service",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/example/me": {
+      "get": {
+        "operationId": "me_api_v1_example_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GreetingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too many requests; the Retry-After header gives the seconds to wait"
+          }
+        },
+        "summary": "Greet the signed-in user",
+        "tags": [
+          "Example"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "A dependency is down"
+          }
+        },
+        "summary": "Health check",
+        "tags": [
+          "Common"
+        ]
+      }
+    }
+  }
+}

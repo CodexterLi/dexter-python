@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make lint)",
+      "Bash(make format)",
+      "Bash(make test)",
+      "mcp__Claude_Browser__read_page",
+      "mcp__Claude_Browser__read_console_messages",
+      "mcp__Claude_Browser__get_page_text",
+      "mcp__Claude_Browser__preview_logs",
+      "mcp__Claude_Browser__preview_list"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.py) make format >/dev/null 2>&1 && make lint >/dev/null 2>&1 || { echo \"ruff failed after editing $f — run make format && make lint and fix remaining issues\" >&2; exit 2; } ;; esac",
+            "timeout": 90,
+            "statusMessage": "ruff format + lint"
+          }
+        ]
+      }
+    ]
+  }
+}

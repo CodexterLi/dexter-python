@@ -1,0 +1,56 @@
+# Single-host deployment - Redis (self-hosted)
+# Deployed independently and brought up by hand before api/worker.
+#
+# Data lives in the named volume dexter-redis-data, never in a bind mount under this
+# directory, so syncing deploy/ to the server (rsync --delete or similar) can never touch it.
+# Secrets come from ./.env (git-ignored), see README.md.
+
+name: dexter-redis
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: dexter-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"  # loopback only; reach it from outside via an SSH tunnel
+    volumes:
+      - redis-data:/data
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+    environment:
+      - TZ=Asia/Singapore
+      - REDIS_USER=${REDIS_USER:-admin}
+      - REDISCLI_AUTH=${REDIS_PASSWORD:?REDIS_PASSWORD is required in .env}  # password source for redis-cli in the healthcheck
+    # ACL users are passed as command-line directives so the password lives in .env, not in
+    # redis.conf: the built-in default user is disabled and the application user gets full access
+    # (all keys "~*", all pub/sub channels "&*", all commands "+@all").
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+      - --user
+      - default
+      - "off"
+      - --user
+      - ${REDIS_USER:-admin}
+      - "on"
+      - ">${REDIS_PASSWORD}"
+      - "~*"
+      - "&*"
+      - "+@all"
+    networks:
+      - dexter-network
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user $${REDIS_USER} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  redis-data:
+    name: dexter-redis-data
+
+networks:
+  dexter-network:
+    name: dexter-network
+    external: true  # use the existing network (created by traefik)

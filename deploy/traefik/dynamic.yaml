@@ -1,0 +1,59 @@
+# Traefik dynamic configuration - single-host deployment
+# All services live on the same Docker network (dexter-network)
+
+http:
+  # ==================== Routing rules ====================
+  routers:
+    # API (HTTP + WebSocket on the same upstream)
+    api:
+      rule: "Host(`api.example.com`)"  # TODO: replace with the real domain before the first deploy
+      service: api
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - security-headers
+        - rate-limit
+
+  # ==================== Backend services ====================
+  services:
+    # API - local Docker network; the container only exposes 8000 internally
+    api:
+      loadBalancer:
+        servers:
+          - url: "http://api:8000"
+        healthCheck:
+          path: /health
+          interval: 30s
+          timeout: 5s
+
+  # ==================== Middlewares ====================
+  # CORS is handled by the application (CORS_ORIGINS in the api .env), so no CORS middleware here.
+  middlewares:
+    # Security headers
+    security-headers:
+      headers:
+        frameDeny: true
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+
+    # Rate limiting
+    rate-limit:
+      rateLimit:
+        average: 100
+        burst: 200
+        period: 1s
+
+# TLS configuration
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true
+      cipherSuites:
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
