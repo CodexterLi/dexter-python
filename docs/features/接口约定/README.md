@@ -1,6 +1,6 @@
 # 接口约定
 
-所有接口共用的行为：错误体和响应外壳怎么生成，跨源的写请求怎么拦。调用方看到的约定写在 [api/README](../../api/README.md#通用约定)，这里写系统怎么做到。代码在 `app/core/errors.py`、`app/core/exceptions.py`、`app/core/responses.py`、`app/http/routing.py`、`app/core/security/csrf.py`。
+所有接口共用的行为：错误体和响应外壳怎么生成，跨源的写请求怎么拦。调用方看到的约定写在 [api/README](../../api/README.md#通用约定)，这里写系统怎么做到。代码在 `app/core/errors.py`、`app/core/exceptions.py`、`app/core/responses.py`、`app/api/routing.py`、`app/core/security/csrf.py`。
 
 ## 篇目
 

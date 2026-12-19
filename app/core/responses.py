@@ -106,7 +106,7 @@ def page_response(
 
     The envelope is shared with the Go backends (PageResponse in docs/api/contract.yaml):
     `list` is always an array (never null), `total` counts every match, and `page` /
-    `page_size` echo the request's pagination (see app.http.dependencies.PageParams).
+    `page_size` echo the request's pagination (see app.api.dependencies.PageParams).
 
     Example:
         >>> return page_response(users, total=100, page=params.page, page_size=params.page_size)

@@ -9,13 +9,13 @@ import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api import auth as kernel_auth
+from app.api import dependencies, health
+from app.api.auth import ACCESS_TOKEN_COOKIE_NAME
+from app.api.dependencies import RATE_LIMIT_API
 from app.config.settings import settings
 from app.core.security.jwt import TOKEN_TYPE_ACCESS, get_verification_keys
 from app.core.security.token_keys import generate_private_key, public_key_pem
-from app.http import auth as kernel_auth
-from app.http import dependencies, health
-from app.http.auth import ACCESS_TOKEN_COOKIE_NAME
-from app.http.dependencies import RATE_LIMIT_API
 from services.auth.security.tokens import TokenSigner, create_access_token, create_refresh_token
 from services.auth.services.sessions import Session, SessionStore
 from services.example.main import app
