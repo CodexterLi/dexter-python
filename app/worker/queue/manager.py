@@ -28,8 +28,7 @@ class ConsumerManager:
 
     Example:
         >>> manager = ConsumerManager()
-        >>> manager.register(EnergyDepositConsumer(redis, session_factory))
-        >>> manager.register(OrderNotificationConsumer(redis))
+        >>> manager.register(ExampleConsumer(redis, session_factory))
         >>>
         >>> await manager.start_all()
         >>> # ... application runs ...

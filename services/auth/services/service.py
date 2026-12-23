@@ -88,8 +88,6 @@ class AuthService:
         # The wallet sign-in messages issued and not yet answered.
         self.challenges = ChallengeStore(redis)
 
-    # ============ Password login ============
-
     async def register_user(self, user_data: UserCreate) -> User:
         """Register a new user."""
         return await self.user_repository.create_user(user_data)
@@ -126,8 +124,6 @@ class AuthService:
         tokens = await self.start_session(user)
         await self.user_repository.update_last_login(user.id)
         return user, tokens
-
-    # ============ Wallet login ============
 
     async def get_wallet_nonce(self, wallet_address: str) -> tuple[str, str]:
         """
@@ -214,8 +210,6 @@ class AuthService:
             raise SignatureMismatchException()
         return address
 
-    # ============ API Key management ============
-
     async def create_api_key(self, user_id: UUID, name: str, expires_in: int | None = None) -> tuple[ApiKey, str]:
         """
         Create an API Key.
@@ -285,8 +279,6 @@ class AuthService:
     async def delete_api_key(self, api_key_id: UUID, user_id: UUID) -> bool:
         """Delete an API Key."""
         return await self.api_key_repository.delete_key(api_key_id, user_id)
-
-    # ============ Sessions and tokens ============
 
     async def authenticate(
         self, access_token: str, *, token_type: str = TOKEN_TYPE_ACCESS, audience: str | None = None
@@ -441,8 +433,6 @@ class AuthService:
             "refresh_token": refresh_token,
             "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         }
-
-    # ============ TOTP ============
 
     async def setup_totp(self, user_id: UUID, username: str) -> dict[str, Any]:
         """Set up TOTP two-factor authentication."""

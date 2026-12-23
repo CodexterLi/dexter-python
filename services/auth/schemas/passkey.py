@@ -16,7 +16,7 @@ class PasskeyOptionsResponse(BaseModel):
 
     # WebAuthn's own member name: the browser passes this object to
     # PublicKeyCredential.parseCreationOptionsFromJSON / parseRequestOptionsFromJSON.
-    publicKey: dict[str, Any] = Field(description="WebAuthn options in their JSON form")
+    publicKey: dict[str, Any] = Field(description="WebAuthn options in their JSON form")  # noqa: N815
 
 
 class RegisterPasskeyRequest(BaseModel):

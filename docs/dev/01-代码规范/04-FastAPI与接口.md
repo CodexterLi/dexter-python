@@ -74,7 +74,7 @@ await notifier.send(order_id, request_id=get_request_id())
 logger.info(f"[{uuid.uuid4()}] Payment confirmed")
 ```
 
-`RequestIDMiddleware` 必须最后注册（最外层），这样 CORS 预检和 CSRF 拒绝的响应也带 `X-Request-ID`。
+`RequestIDMiddleware` 必须最后注册（最外层，`tests/test_architecture.py` 守着每个服务），这样 CORS 预检和 CSRF 拒绝的响应也带 `X-Request-ID`。
 未预期错误的处理器运行在中间件栈之外，新增这一类处理器时要像 `internal_exception_handler` 一样自己补响应头。
 
 ### 链路追踪
@@ -134,7 +134,7 @@ OpenAPI 文案用英文，写在装饰器参数（`summary=` / `description=`）
 
 ### 认证与限流的接入
 
-- 新挂到 `/api/v1` 下的 router 必须带上 `API_ROUTER_OPTIONS`（`app/http/dependencies.py`）：它挂着 `api` 限流，`tests/test_rate_limit.py` 和 `tests/example/test_example.py` 检查。认证服务发令牌的接口在路由装饰器里另加 `dependencies=[Depends(limit_auth_requests)]`（`services/auth/api/dependencies.py`）。
+- 新挂到 `/api/v1` 下的 router 必须带上 `API_ROUTER_OPTIONS`（`app/http/dependencies.py`）：它挂着 `api` 限流与 429 响应定义，`tests/test_architecture.py` 检查每个服务的所有 `/api/v1` 路由，`tests/test_rate_limit.py` 验证运行期行为。认证服务发令牌的接口在路由装饰器里另加 `dependencies=[Depends(limit_auth_requests)]`（`services/auth/api/dependencies.py`）。
 - 需要登录的路由用依赖认人，路由不自己验令牌：认证服务里用 `CurrentUser` 等（`services/auth/api/dependencies.py`），别的服务用内核的 `CurrentUserId`（`app/http/auth.py`，只给用户 ID）。认证服务的 service 里用 `verify_token()` 得到 `TokenClaims`。签发只走 `services/auth/security/tokens.py`，验签只走 `app/core/security/jwt.py`，PyJWT 只在这两处调用。
 - 新增登录方式必须走 `AuthService.start_session()` 签发令牌，不要直接调 `create_access_token()`：本服务自己签的令牌如果不指向一个存活的会话，认证时一律 401。机制见 [会话与令牌](../../features/认证/01-会话与令牌.md)。
 

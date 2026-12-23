@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import Response
 
 from app.core.logging import logger
-from app.core.time import tz
+from app.core.time import utc_now
 from app.http.auth import ACCESS_TOKEN_COOKIE_NAME, REFRESH_TOKEN_COOKIE_NAME
 from services.auth.config import settings
 
@@ -34,13 +34,13 @@ def _set_cookie(response: Response, key: str, value: str, expires: datetime, deb
 
 def set_access_token_cookie(response: Response, access_token: str) -> None:
     """Set the access token cookie"""
-    expires = tz.now() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    expires = utc_now() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     _set_cookie(response, ACCESS_TOKEN_COOKIE_NAME, access_token, expires, "access token")
 
 
 def set_refresh_token_cookie(response: Response, refresh_token: str) -> None:
     """Set the refresh token cookie"""
-    expires = tz.now() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    expires = utc_now() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     _set_cookie(response, REFRESH_TOKEN_COOKIE_NAME, refresh_token, expires, "refresh token")
 
 

@@ -11,7 +11,7 @@ Key naming convention:
     {prefix}:{namespace}:{resource}:{identifier}
 
 Example:
-    dexter:cache:prompt:123
+    dexter:cache:item:123
     dexter:auth:session:0198f2b5-10aa-7c55-b0d3-4e6f8a1c2d33
     dexter:ratelimit:auth:192.168.1.1
 
@@ -19,8 +19,8 @@ Usage:
 
     from app.db.redis_keys import CacheKeys, TTL
 
-    prompt_key = CacheKeys.prompt(123)
-    await redis.setex(prompt_key, TTL.CACHE_LONG, data)
+    cache_key = CacheKeys.generic("item", "123")
+    await redis.setex(cache_key, TTL.CACHE_LONG, data)
 
 Package layout:
     redis_keys/

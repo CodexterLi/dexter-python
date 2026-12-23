@@ -1,7 +1,7 @@
 """
 PostgreSQL database configuration module
 
-Provides the async SQLAlchemy session and declarative base, including:
+Provides the async SQLAlchemy engine and session factory, including:
 - Async engine configuration
 - Connection pool management
 - Session factory
@@ -26,13 +26,8 @@ from sqlalchemy.pool import NullPool
 from app.config.settings import settings
 from app.core.logging import logger
 
-# ============ Globals ============
-
 _engine: AsyncEngine | None = None
 _async_session_factory: async_sessionmaker[AsyncSession] | None = None
-
-
-# ============ Database URL building ============
 
 
 def get_database_url() -> str:
@@ -79,9 +74,6 @@ def get_psycopg_conninfo() -> str:
     return f"{conninfo}?sslmode=require" if _requires_ssl() else conninfo
 
 
-# ============ Connection pool config ============
-
-
 def get_pool_config() -> dict[str, Any]:
     """Return the connection pool config for the current environment."""
     if settings.ENVIRONMENT == "production":
@@ -102,9 +94,6 @@ def get_pool_config() -> dict[str, Any]:
         }
     else:  # test
         return {"poolclass": NullPool}
-
-
-# ============ Engine and session factory ============
 
 
 def get_connect_args() -> dict[str, Any]:
@@ -142,9 +131,6 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return _async_session_factory
 
 
-# ============ Database session dependency ============
-
-
 async def get_db() -> AsyncGenerator[AsyncSession]:
     """
     Dependency that provides a database session.
@@ -164,9 +150,6 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
             await session.close()
 
 
-# ============ Database shutdown ============
-
-
 async def close_db() -> None:
     """Close database connections."""
     global _engine, _async_session_factory
@@ -174,9 +157,6 @@ async def close_db() -> None:
         await _engine.dispose()
         _engine = None
         _async_session_factory = None
-
-
-# ============ Database health check ============
 
 
 async def check_db_health() -> bool:
@@ -191,8 +171,6 @@ async def check_db_health() -> bool:
         logger.error(f"Database health check failed: {e}")
         return False
 
-
-# ============ Exports ============
 
 __all__ = [
     "check_db_health",

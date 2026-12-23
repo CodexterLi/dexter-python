@@ -45,9 +45,6 @@ class PageParams(BaseModel):
 
 PageParamsDep = Annotated[PageParams, Query()]
 
-
-# ============ Rate Limiting ============
-
 RATE_LIMIT_API = "api"  # every route under /api/v1
 
 
@@ -108,7 +105,7 @@ API_PREFIX = "/api/v1"
 
 # What every router mounted under API_PREFIX is created or included with: the
 # general rate limit, and the response a limited client gets
-# (tests/test_rate_limit.py checks every route of every service).
+# (tests/test_architecture.py checks every /api/v1 route of every service).
 API_ROUTER_OPTIONS: dict[str, Any] = {
     "dependencies": [Depends(limit_api_requests)],
     "responses": {

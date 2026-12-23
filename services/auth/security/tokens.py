@@ -9,7 +9,7 @@ or from the JWK Set it serves at JWKS_PATH.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,7 @@ from app.core.security.jwt import (
     verify_claims,
 )
 from app.core.security.token_keys import key_id, load_or_create_private_key, parse_private_key
+from app.core.time import utc_now
 from services.auth.config import Settings, settings
 
 
@@ -157,7 +158,7 @@ def issue_token(
 
     `claims` are added to the ones every token carries; a claim without a value is left out.
     """
-    now = datetime.now(UTC)
+    now = utc_now()
     payload: dict[str, Any] = {
         CLAIM_ISSUER: kernel_settings.JWT_ISSUER,
         CLAIM_SUBJECT: subject,

@@ -12,7 +12,6 @@ from redis.asyncio.connection import ConnectionPool, SSLConnection
 from app.config.settings import settings
 from app.core.logging import logger
 
-# Global Redis client instance
 _redis_client: aioredis.Redis | None = None
 _connection_pool: ConnectionPool | None = None
 
@@ -53,7 +52,6 @@ async def init_redis() -> aioredis.Redis:
             logger.info(f"✅ Redis connected: {settings.REDIS_HOST}:{settings.REDIS_PORT}/{settings.REDIS_DB}")
             return _redis_client
 
-        # 1. Build the connection pool config
         pool_config: dict[str, Any] = {
             "host": settings.REDIS_HOST,
             "port": settings.REDIS_PORT,
@@ -67,26 +65,18 @@ async def init_redis() -> aioredis.Redis:
             "max_connections": settings.REDIS_POOL_MAX_SIZE,
         }
 
-        # 2. Authentication config
         if settings.REDIS_USERNAME and settings.REDIS_PASSWORD:
             # ACL authentication (Redis 6.0+)
             pool_config["username"] = settings.REDIS_USERNAME
             pool_config["password"] = settings.REDIS_PASSWORD
         elif settings.REDIS_PASSWORD:
-            # Legacy password authentication
             pool_config["password"] = settings.REDIS_PASSWORD
 
-        # 3. SSL config
         if settings.REDIS_USE_SSL:
             pool_config["connection_class"] = SSLConnection
 
-        # 4. Create the connection pool
         _connection_pool = ConnectionPool(**pool_config)
-
-        # 5. Create the Redis client
         _redis_client = aioredis.Redis(connection_pool=_connection_pool)
-
-        # 6. Test the connection
         await _redis_client.ping()
 
         logger.info(

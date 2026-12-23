@@ -42,8 +42,6 @@ from fastapi.responses import JSONResponse
 
 from app.core.errors import ERROR_DOMAIN, ERROR_INFO_TYPE, ErrorReason, reason_for_http, status_for_http
 
-# ============ Response helper functions ============
-
 
 def ok(
     data: Any = None,

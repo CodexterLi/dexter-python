@@ -1,17 +1,22 @@
 import ast
 import importlib
+import re
 import tomllib
 from collections.abc import Iterator
 from importlib.util import resolve_name
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, status
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
+from starlette.routing import WebSocketRoute
 
+from app.config.settings import Settings as KernelSettings
+from app.core.request_id import RequestIDMiddleware
 from app.core.time import utc_now
+from app.http.dependencies import API_PREFIX, limit_api_requests
 from app.http.docs import SCALAR_DOCS_PATH, register_api_docs
 from app.http.routing import ContractRoute
 from services.auth.api.router import api_router
@@ -22,12 +27,33 @@ if TYPE_CHECKING:
 SERVICES = sorted(path.parent.name for path in Path("services").glob("*/main.py"))
 SERVICES_WITH_MODELS = sorted(path.parent.parent.name for path in Path("services").glob("*/models/__init__.py"))
 
+_CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
+_DOCS_PATH = re.compile(r"docs/[^\s\"'`)>]+")
+_PYJWT_OPERATIONS = frozenset({"encode", "decode", "get_unverified_header"})
+_PYJWT_ALLOWED_FILES = frozenset(
+    {
+        Path("app/core/security/jwt.py"),
+        Path("services/auth/security/tokens.py"),
+    }
+)
 
-def _imports(path: Path) -> Iterator[tuple[int, str]]:
+
+def _is_type_checking_guard(node: ast.expr) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "TYPE_CHECKING") or (
+        isinstance(node, ast.Attribute) and node.attr == "TYPE_CHECKING"
+    )
+
+
+def _imports(path: Path, *, include_type_checking: bool = True) -> Iterator[tuple[int, str]]:
     """(line, module) of every import in a file, relative ones resolved."""
     package = ".".join(path.parent.parts)
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in ast.walk(tree):
+
+    def visit(node: ast.AST) -> Iterator[tuple[int, str]]:
+        if not include_type_checking and isinstance(node, ast.If) and _is_type_checking_guard(node.test):
+            for stmt in node.orelse:
+                yield from visit(stmt)
+            return
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, alias.name
@@ -36,6 +62,16 @@ def _imports(path: Path) -> Iterator[tuple[int, str]]:
             yield node.lineno, module
             for alias in node.names:
                 yield node.lineno, f"{module}.{alias.name}"
+        for child in ast.iter_child_nodes(node):
+            yield from visit(child)
+
+    yield from visit(tree)
+
+
+def _has_dependency(dependant: Any, target: Any) -> bool:
+    if dependant.call is target:
+        return True
+    return any(_has_dependency(child, target) for child in dependant.dependencies)
 
 
 def test_scalar_docs_route_is_registered_outside_openapi_schema() -> None:
@@ -234,3 +270,133 @@ def test_code_does_not_strip_timezones_from_datetimes() -> None:
         for path in Path(package).rglob("*.py"):
             content = path.read_text(encoding="utf-8")
             assert "replace(tzinfo=None)" not in content, f"{path} strips tzinfo; keep datetimes timezone-aware"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_route_functions_have_no_docstrings(service: str) -> None:
+    # OpenAPI copy belongs in decorator arguments (summary=/description=) so there is a
+    # single source of truth; route docstrings duplicate or leak implementation details.
+    app = importlib.import_module(f"services.{service}.main").app
+    for context in iter_route_contexts(app.routes):
+        if not isinstance(context.route, (APIRoute, WebSocketRoute)):
+            continue
+        endpoint = context.endpoint
+        if endpoint is None or not getattr(endpoint, "__module__", "").startswith(("app.", "services.")):
+            continue
+        assert endpoint.__doc__ is None, (
+            f"{service}: {context.path} ({endpoint.__module__}.{endpoint.__qualname__}) must not have a docstring"
+        )
+
+
+def test_intra_service_layering() -> None:
+    # Dependencies inside a service flow downward only:
+    #   api / worker / consumers -> services -> repositories -> models
+    for service in SERVICES:
+        root = Path("services", service)
+        repo_prefix = f"services.{service}.repositories"
+        for path in root.rglob("*.py"):
+            top = path.relative_to(root).parts[0]
+            for line, name in _imports(path, include_type_checking=False):
+                top_pkg = name.split(".", 1)[0]
+                if top in ("api", "main.py", "worker.py", "consumers.py", "jobs"):
+                    assert top_pkg != "sqlalchemy", f"{path}:{line} imports {name}; keep SQLAlchemy in repositories"
+                    assert name != repo_prefix and not name.startswith(f"{repo_prefix}."), (
+                        f"{path}:{line} imports {name}; entrypoints must call services, not repositories"
+                    )
+                elif top == "services":
+                    assert top_pkg not in ("fastapi", "starlette"), (
+                        f"{path}:{line} imports {name}; services must not depend on FastAPI/Starlette"
+                    )
+                elif top == "repositories":
+                    assert top_pkg not in ("fastapi", "starlette", "httpx", "httpx2", "requests", "redis"), (
+                        f"{path}:{line} imports {name}; repositories must stay focused on database access"
+                    )
+                    assert name != "app.db.redis" and not name.startswith("app.db.redis."), (
+                        f"{path}:{line} imports {name}; repositories must not talk to Redis"
+                    )
+
+
+def test_pyjwt_operations_are_confined_to_jwt_modules() -> None:
+    # Signing belongs in services/auth/security/tokens.py and verification in app/core/security/jwt.py.
+    for package in ("app", "services", "scripts"):
+        for path in Path(package).rglob("*.py"):
+            if path in _PYJWT_ALLOWED_FILES:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module == "jwt":
+                    for alias in node.names:
+                        assert alias.name not in _PYJWT_OPERATIONS, (
+                            f"{path}:{node.lineno} imports jwt.{alias.name}; use app.core.security.jwt or tokens.py"
+                        )
+                elif (
+                    isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "jwt"
+                    and node.attr in _PYJWT_OPERATIONS
+                ):
+                    raise AssertionError(
+                        f"{path}:{node.lineno} accesses jwt.{node.attr}; use app.core.security.jwt or tokens.py"
+                    )
+
+
+def test_kernel_and_service_settings_do_not_overlap_and_non_auth_uses_prefix() -> None:
+    kernel_fields = set(KernelSettings.model_fields)
+    for service in SERVICES:
+        if not Path("services", service, "config.py").exists():
+            continue
+        service_settings = importlib.import_module(f"services.{service}.config").Settings
+        service_fields = set(service_settings.model_fields)
+        overlap = kernel_fields & service_fields
+        assert not overlap, f"{service} Settings duplicates kernel Settings fields: {sorted(overlap)}"
+        if service != "auth":
+            expected_prefix = f"{service.upper()}_"
+            env_prefix = str(service_settings.model_config.get("env_prefix", ""))
+            if env_prefix != expected_prefix:
+                unprefixed = sorted(name for name in service_fields if not name.startswith(expected_prefix))
+                assert not unprefixed, (
+                    f"{service} Settings must use env_prefix={expected_prefix!r} or prefix fields: {unprefixed}"
+                )
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_every_v1_route_of_every_service_is_rate_limited(service: str) -> None:
+    app = importlib.import_module(f"services.{service}.main").app
+    openapi_paths = app.openapi()["paths"]
+    for context in iter_route_contexts(app.routes):
+        if not isinstance(context.route, APIRoute) or not context.path or not context.path.startswith(f"{API_PREFIX}/"):
+            continue
+        assert _has_dependency(context.dependant, limit_api_requests), (
+            f"{service}: {context.path} is missing limit_api_requests (mount with API_ROUTER_OPTIONS)"
+        )
+        assert status.HTTP_429_TOO_MANY_REQUESTS in context.responses or "429" in context.responses, (
+            f"{service}: {context.path} is missing 429 response metadata (mount with API_ROUTER_OPTIONS)"
+        )
+        if context.include_in_schema:
+            for method in context.methods or ():
+                operation = openapi_paths[context.path][method.lower()]
+                assert "429" in operation["responses"], f"{service}: {method} {context.path} missing 429 in OpenAPI"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_request_id_middleware_is_outermost_on_every_service(service: str) -> None:
+    app = importlib.import_module(f"services.{service}.main").app
+    assert app.user_middleware, f"{service}: no middleware registered"
+    assert app.user_middleware[0].cls is RequestIDMiddleware, (
+        f"{service}: RequestIDMiddleware must be registered last (outermost), got {app.user_middleware[0].cls}"
+    )
+
+
+def test_code_outside_docs_is_english_only() -> None:
+    # Everything outside docs/ is in English; paths pointing into docs/ are allowed because docs/ filenames are Chinese.
+    ignored: tuple[Path, ...] = (
+        Path("scripts/new_project.py"),  # scaffold-only
+    )
+    for package in ("app", "services", "scripts", "migrations"):
+        for suffix in ("*.py", "*.md"):
+            for path in sorted(Path(package).rglob(suffix)):
+                if path in ignored:
+                    continue
+                for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    cleaned = _DOCS_PATH.sub("", line)
+                    assert not _CJK.search(cleaned), f"{path}:{line_no} contains non-English CJK text: {line.strip()}"

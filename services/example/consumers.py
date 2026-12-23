@@ -39,10 +39,6 @@ class ExampleConsumer(StreamConsumer):
         >>> await consumer.start()
     """
 
-    # =========================================================================
-    # Configuration
-    # =========================================================================
-
     stream_name = "example"
     """Queue name (used for logging and key generation)"""
 
@@ -58,10 +54,6 @@ class ExampleConsumer(StreamConsumer):
 
     max_retries = 3
     """Max retry count"""
-
-    # =========================================================================
-    # Initialization
-    # =========================================================================
 
     def __init__(
         self,
@@ -80,10 +72,6 @@ class ExampleConsumer(StreamConsumer):
         """
         super().__init__(redis, instance_id=instance_id)
         self._session_factory = session_factory
-
-    # =========================================================================
-    # Message processing
-    # =========================================================================
 
     async def process(self, message: StreamMessage) -> bool:
         """
