@@ -9,6 +9,7 @@ Run with: make dev (http://localhost:8000).
 
 from app.http.factory import create_api
 from services.auth.api.dependencies import get_oauth_config
+from services.auth.api.mcp import add_mcp
 from services.auth.api.router import api_router
 from services.auth.config import settings
 from services.auth.security.tokens import get_token_keys
@@ -28,3 +29,6 @@ app = create_api(
     routers=[api_router],
     startup_checks=[check_configuration],
 )
+
+if settings.MCP_ENABLED:
+    add_mcp(app, oauth_enabled=settings.MCP_OAUTH_ENABLED)

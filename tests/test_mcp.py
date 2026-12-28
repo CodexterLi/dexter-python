@@ -1,5 +1,6 @@
 """The MCP endpoint for AI agents, driven by the SDK's own client against the ASGI app in memory."""
 
+import asyncio
 import json
 import uuid
 from collections import Counter
@@ -11,18 +12,22 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 
 from app.config.settings import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.tracing import http_telemetry
 from app.http import dependencies
 from services.auth.api.dependencies import get_auth_service, get_oauth_service
-from services.auth.api.mcp import MCP_PATH, TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS
+from services.auth.api.mcp import MCP_PATH, TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS, add_mcp
+from services.auth.api.mcp.auth import Services
 from services.auth.api.router import build_api_router
 from services.auth.config import Settings as AuthSettings
+from services.auth.main import app as auth_app
 from services.auth.models.api_key import ApiKey
 from services.auth.models.user import User
 from services.auth.security import ACCESS_TOKEN_COOKIE_NAME
@@ -138,9 +143,16 @@ def service() -> FakeAuthService:
 def _app(service: FakeAuthService, *, mcp_enabled: bool = True, oauth_enabled: bool = True) -> FastAPI:
     app = FastAPI(telemetry=http_telemetry())
     register_exception_handlers(app)
-    app.include_router(build_api_router(mcp_enabled=mcp_enabled, oauth_enabled=oauth_enabled))
+    app.include_router(build_api_router(oauth_enabled=mcp_enabled and oauth_enabled))
     app.dependency_overrides[get_auth_service] = lambda: service
     app.dependency_overrides[get_oauth_service] = lambda: FakeOAuthService(service)
+
+    @asynccontextmanager
+    async def services() -> AsyncIterator[Any]:
+        yield Services(auth=service, oauth=FakeOAuthService(service) if oauth_enabled else None)
+
+    if mcp_enabled:
+        add_mcp(app, oauth_enabled=oauth_enabled, services=services)
     return app
 
 
@@ -149,17 +161,24 @@ def app(service: FakeAuthService) -> FastAPI:
     return _app(service)
 
 
-def _http(app: FastAPI, headers: dict[str, str] | None = None) -> httpx2.AsyncClient:
-    """An HTTP client that talks to the app in memory; server errors come back as responses."""
+@asynccontextmanager
+async def _http(app: FastAPI, headers: dict[str, str] | None = None) -> AsyncIterator[httpx2.AsyncClient]:
+    """An HTTP client that talks to the running app in memory; server errors come back as responses."""
     transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
-    return httpx2.AsyncClient(transport=transport, base_url="http://testserver", headers=headers)
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=transport, base_url="http://testserver", headers=headers) as http,
+    ):
+        yield http
 
 
 @asynccontextmanager
 async def _agent(app: FastAPI, headers: dict[str, str]) -> AsyncIterator[Client]:
     """An MCP client connected to the endpoint with the given credentials."""
-    http = _http(app, headers)
-    async with http, Client(streamable_http_client(f"http://testserver{MCP_PATH}", http_client=http)) as client:
+    async with (
+        _http(app, headers) as http,
+        Client(streamable_http_client(f"http://testserver{MCP_PATH}", http_client=http)) as client,
+    ):
         yield client
 
 
@@ -197,7 +216,11 @@ async def test_tools_are_listed_with_descriptions_and_read_only_hints(app: FastA
         assert tool.annotations is not None and tool.annotations.read_only_hint is True, tool.name
         # Neither takes input: there is no argument through which a caller could name a user.
         assert tool.input_schema.get("properties", {}) == {}, tool.name
-        assert tool.output_schema is not None, tool.name
+    # Agents are told which fields to expect, and that the optional ones may be missing.
+    user = tools["get_current_user"].output_schema
+    assert set(user["properties"]) == {"id", "username", "email", "wallet_address", "is_active", "created_at"}
+    assert set(user["required"]) == {"id", "username", "is_active"}
+    assert set(tools["list_api_keys"].output_schema["properties"]) == {"api_keys"}
 
 
 @pytest.mark.asyncio
@@ -211,14 +234,35 @@ async def test_tools_act_for_the_authenticated_user(app: FastAPI, how: str) -> N
             assert result.structured_content["id"] == str(caller.id)
             assert result.structured_content["username"] == caller.username
 
-            # An argument naming another user changes nothing: the tools take no
-            # input, so the call is refused or the argument ignored, never obeyed.
+            # An argument naming another user is never obeyed: the tools take no input, so
+            # the call is refused. The refusal quotes the argument back and says nothing else.
             for arguments in ({"user_id": str(other.id)}, {"id": str(other.id)}, {"username": other.username}):
                 for tool in (TOOL_GET_CURRENT_USER, TOOL_LIST_API_KEYS):
                     named = await agent.call_tool(tool, arguments)
-                    answer = named.model_dump_json()
-                    assert str(other.id) not in answer, f"{tool} answered for the user named in an argument"
-                    assert other.username not in answer
+                    assert named.is_error, f"{tool} accepted an argument that names a user"
+                    assert named.structured_content is None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_callers_never_get_each_others_account(app: FastAPI, service: FakeAuthService) -> None:
+    # One server answers everybody, so the caller must come from the request and nothing shared.
+    # Listing waits until every call is in flight: they overlap for certain.
+    in_flight = asyncio.Barrier(40)
+    list_api_keys = service.list_api_keys
+
+    async def overlapping(user_id: uuid.UUID) -> list[ApiKey]:
+        await in_flight.wait()
+        return await list_api_keys(user_id)
+
+    service.list_api_keys = overlapping  # type: ignore[method-assign]
+    alice, bob = ALICE_AS["api-key"], BOB_AS["bearer-token"]
+    call = _call("tools/call", {"name": TOOL_LIST_API_KEYS, "arguments": {}})
+
+    async with _http(app, RAW_HEADERS) as http, asyncio.timeout(10):
+        answers = await asyncio.gather(*(http.post(MCP_PATH, json=call, headers=h) for h in [alice, bob] * 20))
+
+    names = [[key["name"] for key in a.json()["result"]["structuredContent"]["api_keys"]] for a in answers]
+    assert names == [["ci", "laptop"], []] * 20
 
 
 @pytest.mark.asyncio
@@ -327,6 +371,23 @@ async def test_tool_call_is_a_span_inside_the_trace_of_its_http_request(
     assert client_call.context.trace_id != request.context.trace_id
 
 
+@pytest.mark.asyncio
+async def test_unexpected_failure_is_recorded_on_the_span_of_its_request(
+    app: FastAPI, service: FakeAuthService, spans: InMemorySpanExporter
+) -> None:
+    service.storage_error = ConnectionError("redis: connection refused (10.0.0.5)")
+
+    async with _http(app, ALICE_AS["api-key"] | RAW_HEADERS) as http:
+        await http.post(MCP_PATH, json=_call("tools/list"))
+
+    (request,) = (span for span in spans.get_finished_spans() if span.name == f"POST {MCP_PATH}")
+    (event,) = request.events
+    assert request.status.status_code is StatusCode.ERROR
+    assert event.attributes["exception.type"] == "ConnectionError"
+    # The type and where it was raised, never the message.
+    assert "10.0.0.5" not in request.to_json()
+
+
 # ============ What a raw JSON-RPC client sees ============
 
 
@@ -354,11 +415,31 @@ async def test_each_post_is_a_complete_exchange_answered_with_json(app: FastAPI)
 
 
 @pytest.mark.asyncio
-async def test_only_post_is_served(app: FastAPI) -> None:
+@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+async def test_only_post_is_served(app: FastAPI, method: str) -> None:
     async with _http(app, ALICE_AS["api-key"] | RAW_HEADERS) as http:
-        response = await http.get(MCP_PATH)
+        response = await http.request(method, MCP_PATH)
 
     assert response.status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_endpoint_is_served_under_the_public_host_name_and_to_browsers_cors_lets_in(app: FastAPI) -> None:
+    # FastMCP's own Host / Origin guard is for servers on localhost. Behind a proxy it would refuse every
+    # request; which origins may write is decided by CrossOriginProtectionMiddleware for all routes alike.
+    headers = {"Host": "api.example.com", "Origin": "https://app.example.com"}
+    async with _http(app, ALICE_AS["api-key"] | RAW_HEADERS | headers) as http:
+        response = await http.post(MCP_PATH, json=_call("tools/list"))
+
+    assert response.status_code == 200
+
+
+def test_the_service_serves_the_endpoint_it_documents() -> None:
+    # The operation in the OpenAPI definition is written by hand, so it proves nothing about the route.
+    served = {context.path for context in iter_route_contexts(auth_app.routes)}
+
+    assert MCP_PATH in served
+    assert MCP_PATH in auth_app.openapi()["paths"]
 
 
 # ============ Authentication ============
