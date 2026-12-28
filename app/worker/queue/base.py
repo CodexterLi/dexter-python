@@ -312,6 +312,7 @@ class StreamConsumer(ABC):
             },
             traceparent=decoded_data.get(TRACE_HEADER),
         ) as span:
+            error: str | None = None
             try:
                 success = await self.process(message)
 
@@ -325,7 +326,12 @@ class StreamConsumer(ABC):
             except Exception as e:
                 record_exception(span, e)
                 logger.error(f"[{self.stream_name}] Failed to process message {msg_id}: {e}")
-                await self._handle_failure(message, str(e))
+                error = str(e)
+
+            # Outside the except block: an error raised here would otherwise carry the first one along,
+            # whose text can quote the message, into the traceback the consumer loop logs.
+            if error is not None:
+                await self._handle_failure(message, error)
 
     async def _handle_failure(self, message: StreamMessage, error: str) -> None:
         """Move to the DLQ after max retries; otherwise leave pending for restart recovery."""
