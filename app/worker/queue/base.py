@@ -221,7 +221,7 @@ class StreamConsumer(ABC):
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"[{self.stream_name}] Consumer loop error: {e}", exc_info=True)
+                logger.opt(exception=e).error(f"[{self.stream_name}] Consumer loop error: {e}")
                 await asyncio.sleep(1)
 
         logger.debug(f"[{self.stream_name}] Consumer loop stopped")
@@ -273,7 +273,7 @@ class StreamConsumer(ABC):
                 await self._handle_message(msg_id, msg_data, retry_count=retry_count)
 
         except Exception as e:
-            logger.error(f"[{self.stream_name}] Failed to claim pending: {e}", exc_info=True)
+            logger.opt(exception=e).error(f"[{self.stream_name}] Failed to claim pending: {e}")
 
     async def _handle_message(
         self,
@@ -312,6 +312,7 @@ class StreamConsumer(ABC):
             },
             traceparent=decoded_data.get(TRACE_HEADER),
         ) as span:
+            error: str | None = None
             try:
                 success = await self.process(message)
 
@@ -325,7 +326,12 @@ class StreamConsumer(ABC):
             except Exception as e:
                 record_exception(span, e)
                 logger.error(f"[{self.stream_name}] Failed to process message {msg_id}: {e}")
-                await self._handle_failure(message, str(e))
+                error = str(e)
+
+            # Outside the except block: an error raised here would otherwise carry the first one along,
+            # whose text can quote the message, into the traceback the consumer loop logs.
+            if error is not None:
+                await self._handle_failure(message, error)
 
     async def _handle_failure(self, message: StreamMessage, error: str) -> None:
         """Move to the DLQ after max retries; otherwise leave pending for restart recovery."""

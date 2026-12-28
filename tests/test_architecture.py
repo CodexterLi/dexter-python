@@ -28,6 +28,7 @@ SERVICES_WITH_MODELS = sorted(path.parent.parent.name for path in Path("services
 
 _CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
 _DOCS_PATH = re.compile(r"docs/[^\s\"'`)>]+")
+_LOG_METHODS = frozenset({"trace", "debug", "info", "success", "warning", "error", "critical", "exception", "log"})
 _PYJWT_OPERATIONS = frozenset({"encode", "decode", "get_unverified_header"})
 _PYJWT_ALLOWED_FILES = frozenset(
     {
@@ -381,6 +382,36 @@ def test_request_id_middleware_is_outermost_on_every_service(service: str) -> No
     assert app.user_middleware[0].cls is RequestIDMiddleware, (
         f"{service}: RequestIDMiddleware must be registered last (outermost), got {app.user_middleware[0].cls}"
     )
+
+
+def _is_loguru_call(node: ast.Call) -> bool:
+    """Whether this is `logger.error(...)`, or the same behind `logger.opt(...)` or `logger.bind(...)`."""
+    if not isinstance(node.func, ast.Attribute) or node.func.attr not in _LOG_METHODS:
+        return False
+    target: ast.expr = node.func.value
+    while isinstance(target, (ast.Call, ast.Attribute)):
+        target = target.func if isinstance(target, ast.Call) else target.value
+    return isinstance(target, ast.Name) and target.id == "logger"
+
+
+def test_log_calls_never_format_a_finished_message() -> None:
+    # loguru runs str.format on the message as soon as the call carries any other argument, so braces
+    # in an f-string's values (an exception text, a dict) make the log call itself raise. exc_info is
+    # such an argument too: it belongs to the standard library, and loguru writes no traceback for it.
+    for package in ("app", "services", "scripts"):
+        for path in Path(package).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+                if not isinstance(node, ast.Call) or not _is_loguru_call(node):
+                    continue
+                position = 1 if getattr(node.func, "attr", None) == "log" else 0  # log(level, message)
+                message, values = node.args[position : position + 1], node.args[position + 1 :]
+                assert all(keyword.arg != "exc_info" for keyword in node.keywords), (
+                    f"{path}:{node.lineno} passes exc_info to loguru; use logger.opt(exception=e)"
+                )
+                if values or node.keywords:
+                    assert not any(isinstance(part, ast.JoinedStr) for arg in message for part in ast.walk(arg)), (
+                        f"{path}:{node.lineno} passes arguments with an f-string; use one or the other"
+                    )
 
 
 def test_code_outside_docs_is_english_only() -> None:
