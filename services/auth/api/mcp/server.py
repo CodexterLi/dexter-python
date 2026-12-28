@@ -10,6 +10,7 @@ which is the user the request was authenticated as and is not offered to the
 agent as an argument, so a tool can only ever act for the caller.
 """
 
+import asyncio
 import logging
 from datetime import datetime
 from functools import partial
@@ -23,7 +24,9 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from mcp.types import CallToolRequestParams, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.routing import Route
 
+from app.core.logging import logger
 from app.core.tracing import record_exception, start_span
 from services.auth.api.mcp.auth import AgentAuth, CallerDep, OpenServices, open_services
 from services.auth.api.mcp.openapi import MCP_PATH, document_endpoint
@@ -31,7 +34,7 @@ from services.auth.api.mcp.openapi import MCP_PATH, document_endpoint
 # Identify this server to MCP clients. Bump the version when a tool is added,
 # removed or changes its shape.
 SERVER_NAME = "dexter-api"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 # Tool names. They are part of the interface agents program against: renaming
 # one breaks every agent that calls it.
@@ -141,12 +144,25 @@ class ToolCallMiddleware(Middleware):
                     # FastMCP has logged the cause and hidden it behind an error of its own.
                     raise ToolError(TOOL_FAILED) from None
                 raise
+            except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as exc:
+                # FastMCP lets these through (a panic in a Rust extension is one). The requests of
+                # the whole process run in one task group, which such an exception would end: the
+                # endpoint would answer 500 from then on, until a restart.
+                record_exception(span, exc)
+                logger.opt(exception=exc).error(f"MCP tool failed, tool={name}")
+                raise ToolError(TOOL_FAILED) from None
 
 
 def _configure_fastmcp() -> None:
     """Set what app.mcp() takes from FastMCP's global settings rather than as arguments."""
     # Every answer is one JSON document; there is nothing to stream.
     fastmcp.settings.json_response = True
+    # Except subscriptions/listen, which streams whatever the setting above says and would hold
+    # its database session for as long as a client stays. The tools never change while the
+    # process runs, so there is nothing to subscribe to.
+    fastmcp.settings.enable_subscriptions_listen = False
     # FastMCP would parent its spans on the trace context an MCP client may put into the
     # message's `_meta`. Over HTTP the caller's trace arrives in the traceparent header, which
     # the request's server span has already joined; a second trace named inside the body would
@@ -175,6 +191,9 @@ def add_mcp(app: FastAPI, *, oauth_enabled: bool, services: OpenServices | None 
         middleware=[ToolCallMiddleware()],
     )
     _add_tools(server)
+    # FastMCP takes DELETE as well, for a client to end its session: a stateless server has none.
+    (route,) = (route for route in app.routes if isinstance(route, Route) and route.path == MCP_PATH)
+    route.methods = {"POST"}
     document_endpoint(app, oauth_enabled=oauth_enabled)
     # The SDK reports the end of every request's transport at INFO. Set on the logger itself:
     # app.core.logging gives each logger a level of its own, so none is inherited.

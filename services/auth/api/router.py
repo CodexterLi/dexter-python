@@ -12,7 +12,6 @@ from app.http.routing import api_router as new_router
 from services.auth.api.common import info_router, jwks_router
 from services.auth.api.oauth import router as oauth_router
 from services.auth.api.routes.router import router as routes_router
-from services.auth.config import settings
 
 
 def build_api_router(*, oauth_enabled: bool) -> APIRouter:
@@ -31,6 +30,3 @@ def build_api_router(*, oauth_enabled: bool) -> APIRouter:
         # System paths like /health, but counted against the general rate limit.
         router.include_router(oauth_router, tags=["OAuth"], **API_ROUTER_OPTIONS)
     return router
-
-
-api_router = build_api_router(oauth_enabled=settings.MCP_ENABLED and settings.MCP_OAUTH_ENABLED)

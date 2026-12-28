@@ -8,7 +8,7 @@
 它是系统路径，不带 `/api/v1` 前缀，但计入 `api` 限流。
 
 - **无状态**：每个 POST 是一次完整的 JSON-RPC 2.0 往返，响应是 `application/json`（不是 SSE）；没有会话 ID，
-  不需要先 `initialize`，任何实例都能处理任何请求。通知（没有 `id` 的消息）返回 `202`、没有响应体。只支持 POST，其它方法是 `405`。
+  不需要先 `initialize`，任何实例都能处理任何请求。通知（没有 `id` 的消息）返回 `202`、没有响应体。只支持 POST，其它方法是 `405`。不提供 `subscriptions/listen`。
 - **认证**只接受两种凭证：`X-Api-Key` + `X-Api-Secret`，或用户通过 OAuth 授权给客户端的 access token
   （`Authorization: Bearer`，见 [02-OAuth授权](02-OAuth授权.md)）。浏览器登录用的会话令牌在这里不被接受，Cookie 不读。
   请求里带了 `X-Api-Key` 就只按这把 key 判断：secret 不对是 `401`，即使同时带着有效的 token。
@@ -55,4 +55,4 @@ Accept: application/json, text/event-stream
 
 工具的结构化结果在 `result.structuredContent`，`result.content[0].text` 是同一份 JSON 的文本形式。
 工具执行失败、参数不对或工具名不存在时 HTTP 仍是 `200`，`result.isError` 为 `true`，`content` 里是一句说明；执行失败时它是通用的，原因只在服务端日志里。
-`tools/list` 返回每个工具的 `name`、`description`、`inputSchema`、`outputSchema` 和 `annotations`。
+`tools/list` 返回每个工具的 `name`、`title`、`description`、`inputSchema`、`outputSchema` 和 `annotations`。
