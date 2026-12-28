@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy import make_url
 
 from app.config.settings import settings
@@ -38,7 +39,38 @@ def test_the_password_in_the_url_reaches_the_server(
         {},
     )
     assert postgres.get_connect_args()["ssl"] is True
-    assert make_url(postgres.get_psycopg_conninfo()) == url.set(drivername="postgresql", query={"sslmode": "require"})
+    assert conninfo_to_dict(postgres.get_psycopg_conninfo()) == {  # as libpq reads it
+        "user": "app",
+        "password": url.password,
+        "host": "db.internal",
+        "port": "6432",
+        "dbname": "shop",
+        "sslmode": "require",
+    }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("postgresql://app:s3cret@db.internal/shop?sslmode=require\r\n", id="line-break-at-the-end"),
+        pytest.param(" postgresql://app:s3cret@db.internal/shop?sslmode=require", id="space-at-the-start"),
+        pytest.param("PostgreSQL://app:s3cret@db.internal/shop?sslmode=require", id="upper-case-scheme"),
+        pytest.param("postgres://app:s3cret@db.internal/shop?sslmode=require#main", id="fragment"),
+    ],
+)
+def test_the_url_is_read_as_written_by_hand_or_read_from_a_file(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+
+    assert postgres.get_database_url() == "postgresql+asyncpg://app:s3cret@db.internal/shop"
+    assert postgres.get_connect_args()["ssl"] is True
+
+
+def test_the_user_name_may_contain_an_at_sign(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DATABASE_URL", "postgresql://app@server:s3cret@db.internal/shop")
+
+    url = make_url(postgres.get_database_url())
+
+    assert (url.username, url.password, url.host) == ("app@server", "s3cret", "db.internal")
 
 
 @pytest.mark.parametrize(
@@ -48,6 +80,7 @@ def test_the_password_in_the_url_reaches_the_server(
         pytest.param("postgres://app:4711@db:zq9x@db.internal:5432/shop", id="at-and-colon"),
         pytest.param("postgres://app:4711@db/zq9x@db.internal:5432/shop", id="at-and-slash"),
         pytest.param("postgres://app:4711@db?zq9x@db.internal:5432/shop", id="at-and-question-mark"),
+        pytest.param("postgres://app/4711:zq9x@db.internal/shop", id="slash-in-the-user-name"),
         pytest.param("postgres://app@db.internal:zq9x/shop", id="port"),
         pytest.param("app:4711zq9x@db.internal/shop", id="no-scheme"),
     ],
