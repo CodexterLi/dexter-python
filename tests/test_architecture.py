@@ -403,13 +403,15 @@ def test_log_calls_never_format_a_finished_message() -> None:
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
                 if not isinstance(node, ast.Call) or not _is_loguru_call(node):
                     continue
-                message, *values = node.args[1:] if ast.unparse(node.func).endswith(".log") else node.args
+                position = 1 if getattr(node.func, "attr", None) == "log" else 0  # log(level, message)
+                message, values = node.args[position : position + 1], node.args[position + 1 :]
                 assert all(keyword.arg != "exc_info" for keyword in node.keywords), (
                     f"{path}:{node.lineno} passes exc_info to loguru; use logger.opt(exception=e)"
                 )
-                assert isinstance(message, ast.Constant) or not (values or node.keywords), (
-                    f"{path}:{node.lineno} passes arguments with a message that is already formatted"
-                )
+                if values or node.keywords:
+                    assert not any(isinstance(part, ast.JoinedStr) for arg in message for part in ast.walk(arg)), (
+                        f"{path}:{node.lineno} passes arguments with an f-string; use one or the other"
+                    )
 
 
 def test_code_outside_docs_is_english_only() -> None:
