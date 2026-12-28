@@ -1,4 +1,4 @@
-"""The Redis Streams consumer loop when Redis answers with an error."""
+"""The Redis Streams consumer loop when Redis answers with an error or a message cannot be read."""
 
 import asyncio
 import traceback
@@ -113,3 +113,38 @@ async def test_the_loop_error_does_not_quote_the_message_whose_failure_could_not
 
     assert loop_error["message"] == "[rejecting] Consumer loop error: the dead-letter queue is full"
     assert "4111" not in "".join(traceback.format_exception(loop_error["exception"].value))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivered_before", [False, True], ids=["new", "pending"])
+@pytest.mark.parametrize("field", [(b"card \xff", b"4111"), (b"card", b"4111 \xff")], ids=["name", "value"])
+async def test_a_message_that_is_not_utf8_goes_to_the_dlq_and_does_not_hold_up_the_next_one(
+    redis: fakeredis.FakeAsyncRedis, errors: asyncio.Queue[Any], field: tuple[bytes, bytes], delivered_before: bool
+) -> None:
+    consumer = _Inbox(redis)
+    consumer.claim_idle_ms = 0
+    stream, group = consumer._stream_key, consumer._group_name
+    # The bookkeeping of the DLQ wins over a field of the same name, undecoded ones included.
+    unreadable = await redis.xadd(stream, dict([field, (b"_error", b"forged")]))
+    await redis.xadd(stream, {"order": "7"})
+    if delivered_before:  # left behind by a worker that is gone
+        await redis.xgroup_create(stream, group, id="0")
+        await redis.xreadgroup(group, "gone", {stream: ">"})
+
+    await consumer.start()
+    try:
+        async with asyncio.timeout(2):
+            handled = await consumer.handled.get()
+    finally:
+        await consumer.stop()
+
+    assert handled == {"order": "7"}
+    [(_, dead)] = await redis.xrange(consumer._dlq_key)
+    assert dead[field[0]] == field[1]  # byte for byte
+    assert dead[b"_original_id"] == unreadable
+    assert b"can't decode byte 0xff" in dead[b"_error"]
+    assert unreadable not in {entry["message_id"] for entry in await redis.xpending_range(stream, group, "-", "+", 10)}
+    error = errors.get_nowait()
+    assert "is not valid UTF-8, moved to DLQ" in error["message"]
+    assert "4111" not in error["message"]
+    assert errors.empty()
