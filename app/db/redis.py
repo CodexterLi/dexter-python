@@ -7,10 +7,17 @@ Provides an async Redis client with pooled connections.
 from typing import Any
 
 from redis import asyncio as aioredis
-from redis.asyncio.connection import ConnectionPool, SSLConnection
+from redis.asyncio import BlockingConnectionPool, ConnectionPool, SSLConnection
 
 from app.config.settings import settings
 from app.core.logging import logger
+
+# How long a command waits for a connection while all of them are in use. A burst of requests gets
+# its turn within milliseconds; this runs out when Redis stops answering and every connection is held
+# until its command times out (REDIS_TIMEOUT, and again for redis-py's retry), when long blocking
+# reads (queue consumers) occupy the whole pool, or when the load stays above what the pool can serve.
+# Callers that cannot wait this long bound the call themselves (the rate limiter, /health).
+POOL_WAIT_TIMEOUT_SECONDS = 2.0
 
 _redis_client: aioredis.Redis | None = None
 _connection_pool: ConnectionPool | None = None
@@ -21,6 +28,41 @@ def _normalize_redis_url(url: str) -> str:
     if settings.REDIS_USE_SSL and url.startswith("redis://"):
         return "rediss://" + url.removeprefix("redis://")
     return url
+
+
+def _create_pool() -> ConnectionPool:
+    """Build the pool from REDIS_URL, or from the separate connection settings without one."""
+    options: dict[str, Any] = {
+        "db": settings.REDIS_DB,
+        "encoding": "utf-8",
+        "decode_responses": False,  # Keep bytes; decode manually at call sites
+        "socket_timeout": settings.REDIS_TIMEOUT,
+        "socket_connect_timeout": settings.REDIS_TIMEOUT,
+        "retry_on_timeout": True,
+        "health_check_interval": 30,
+        "max_connections": settings.REDIS_POOL_MAX_SIZE,
+        "timeout": POOL_WAIT_TIMEOUT_SECONDS,
+    }
+    if settings.REDIS_URL:
+        return BlockingConnectionPool.from_url(_normalize_redis_url(settings.REDIS_URL), **options)
+
+    options |= {"host": settings.REDIS_HOST, "port": settings.REDIS_PORT}
+    if settings.REDIS_PASSWORD:
+        options["password"] = settings.REDIS_PASSWORD
+        if settings.REDIS_USERNAME:
+            # ACL authentication (Redis 6.0+)
+            options["username"] = settings.REDIS_USERNAME
+    if settings.REDIS_USE_SSL:
+        options["connection_class"] = SSLConnection
+    return BlockingConnectionPool(**options)
+
+
+def _address(pool: ConnectionPool) -> str:
+    """Return where the pool connects to, for the log: never the URL, which carries credentials."""
+    options = pool.connection_kwargs
+    # A URL may leave out the host and port (redis-py then uses these), or name a Unix socket.
+    server = options.get("path") or f"{options.get('host', 'localhost')}:{options.get('port', 6379)}"
+    return f"{server}/{options['db']}"
 
 
 async def init_redis() -> aioredis.Redis:
@@ -34,62 +76,17 @@ async def init_redis() -> aioredis.Redis:
     if _redis_client is not None:
         return _redis_client
 
+    _connection_pool = _create_pool()
+    _redis_client = aioredis.Redis.from_pool(_connection_pool)
+    address = _address(_connection_pool)
     try:
-        if settings.REDIS_URL:
-            _redis_client = aioredis.from_url(
-                _normalize_redis_url(settings.REDIS_URL),
-                db=settings.REDIS_DB,
-                encoding="utf-8",
-                decode_responses=False,
-                socket_timeout=settings.REDIS_TIMEOUT,
-                socket_connect_timeout=settings.REDIS_TIMEOUT,
-                retry_on_timeout=True,
-                health_check_interval=30,
-                max_connections=settings.REDIS_POOL_MAX_SIZE,
-            )
-            _connection_pool = _redis_client.connection_pool
-            await _redis_client.ping()
-            logger.info(f"✅ Redis connected: {settings.REDIS_HOST}:{settings.REDIS_PORT}/{settings.REDIS_DB}")
-            return _redis_client
-
-        pool_config: dict[str, Any] = {
-            "host": settings.REDIS_HOST,
-            "port": settings.REDIS_PORT,
-            "db": settings.REDIS_DB,
-            "encoding": "utf-8",
-            "decode_responses": False,  # Keep bytes; decode manually at call sites
-            "socket_timeout": settings.REDIS_TIMEOUT,
-            "socket_connect_timeout": settings.REDIS_TIMEOUT,
-            "retry_on_timeout": True,
-            "health_check_interval": 30,
-            "max_connections": settings.REDIS_POOL_MAX_SIZE,
-        }
-
-        if settings.REDIS_USERNAME and settings.REDIS_PASSWORD:
-            # ACL authentication (Redis 6.0+)
-            pool_config["username"] = settings.REDIS_USERNAME
-            pool_config["password"] = settings.REDIS_PASSWORD
-        elif settings.REDIS_PASSWORD:
-            pool_config["password"] = settings.REDIS_PASSWORD
-
-        if settings.REDIS_USE_SSL:
-            pool_config["connection_class"] = SSLConnection
-
-        _connection_pool = ConnectionPool(**pool_config)
-        _redis_client = aioredis.Redis(connection_pool=_connection_pool)
         await _redis_client.ping()
-
-        logger.info(
-            f"✅ Redis connected: {settings.REDIS_HOST}:{settings.REDIS_PORT}/{settings.REDIS_DB} "
-            f"(pool: {settings.REDIS_POOL_MAX_SIZE})"
-        )
-
-        return _redis_client
-
     except Exception as e:
-        logger.error(f"❌ Redis connection failed: {e}")
-        logger.error(f"   Config: host={settings.REDIS_HOST}, port={settings.REDIS_PORT}, db={settings.REDIS_DB}")
+        logger.error(f"❌ Redis connection failed: {address}: {e}")
         raise
+
+    logger.info(f"✅ Redis connected: {address} (pool: {_connection_pool.max_connections})")
+    return _redis_client
 
 
 async def close_redis() -> None:
