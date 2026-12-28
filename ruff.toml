@@ -15,8 +15,17 @@ select = [
     "C4",     # flake8-comprehensions
     "UP",     # pyupgrade
     "SIM",    # flake8-simplify
-    "TCH",    # flake8-type-checking
+    "TC",     # flake8-type-checking
     "RUF",    # Ruff-specific rules
+    "ASYNC",  # flake8-async (blocking calls, unawaited timeouts, etc.)
+    "DTZ",    # flake8-datetimez (ban naive datetimes)
+    "S110",   # try-except-pass (no silent exception swallowing)
+    "S112",   # try-except-continue (no silent exception swallowing)
+    "FAST",   # FastAPI-specific rules
+    "N",      # pep8-naming
+    "TID251", # banned imports / APIs (blocking requests, direct env reads)
+    "PGH003", # require specific mypy error codes (no blanket type: ignore)
+    "PGH004", # require specific ruff error codes (no blanket noqa)
 ]
 ignore = [
     "E501",   # line too long (handled by formatter)
@@ -24,11 +33,24 @@ ignore = [
     "RUF002", # ambiguous unicode character in docstring
     "RUF003", # ambiguous unicode character in comment
     "B008",   # function call in argument defaults - FastAPI Depends pattern
+    "N818",   # domain exceptions use *Exception suffix by repo convention
+    "ASYNC109", # timeout parameter is passed to asyncio.timeout / httpx2.AsyncClient in fetch helpers
 ]
+
+[lint.flake8-tidy-imports.banned-api]
+"requests".msg = "Use async httpx2 instead of blocking requests."
+"os.getenv".msg = "Read configuration from Settings instead of os.getenv."
+"os.environ".msg = "Read configuration from Settings instead of os.environ."
 
 [lint.per-file-ignores]
 # SQLAlchemy models need runtime imports for Mapped[] type hints
 "services/*/models/*.py" = ["TC003"]
+# Configuration modules, CLI scripts, migrations, and tests may read env vars directly
+"app/config/**" = ["TID251"]
+"services/*/config.py" = ["TID251"]
+"scripts/**" = ["TID251"]
+"migrations/**" = ["TID251"]
+"tests/**" = ["TID251"]
 
 [lint.isort]
 known-first-party = ["app", "services", "packages"]

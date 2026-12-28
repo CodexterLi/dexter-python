@@ -9,7 +9,8 @@ Run with: make dev (http://localhost:8000).
 
 from app.api.factory import create_api
 from services.auth.api.dependencies import get_oauth_config
-from services.auth.api.router import api_router
+from services.auth.api.mcp import add_mcp
+from services.auth.api.router import build_api_router
 from services.auth.config import settings
 from services.auth.security.tokens import get_token_keys
 
@@ -25,6 +26,9 @@ def check_configuration() -> None:
 app = create_api(
     title="dexter-python",
     description="dexter Python backend with Web3 authentication and infrastructure services",
-    routers=[api_router],
+    routers=[build_api_router(oauth_enabled=settings.MCP_ENABLED and settings.MCP_OAUTH_ENABLED)],
     startup_checks=[check_configuration],
 )
+
+if settings.MCP_ENABLED:
+    add_mcp(app, oauth_enabled=settings.MCP_OAUTH_ENABLED)

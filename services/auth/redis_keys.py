@@ -67,8 +67,6 @@ class UserKeys:
         """IDs of all login sessions of a user, scored by expiry time in ms (Sorted Set)."""
         return build_key(cls._NS, "sessions", str(user_id))
 
-    # ==================== Pattern generators ====================
-
     @classmethod
     def pattern_sessions(cls) -> str:
         """Match all user session keys."""

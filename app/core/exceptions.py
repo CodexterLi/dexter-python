@@ -28,8 +28,6 @@ from app.core.errors import ErrorReason
 from app.core.request_id import REQUEST_ID_HEADER
 from app.core.responses import error
 
-# ============ Custom exception classes ============
-
 
 class APIException(Exception):
     """Base API exception class.
@@ -103,7 +101,6 @@ class TooManyRequestsException(APIException):
         )
 
 
-# ============ Exception handlers ============
 # Starlette types every handler as taking an Exception; each one below is registered
 # for one exception class only, which its first line states for the type checker.
 

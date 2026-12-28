@@ -17,15 +17,9 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Final
 
-# ============================================================================
-# Global prefix
-# ============================================================================
 PREFIX: Final[str] = "dexter"
 
 
-# ============================================================================
-# TTL constants (seconds)
-# ============================================================================
 class TTL:
     """
     Redis key TTL constants.
@@ -36,11 +30,9 @@ class TTL:
         >>> await redis.setex(key, TTL.CACHE_SHORT, data)
     """
 
-    # ==================== General ====================
     SESSION: Final[int] = 3600  # Session: 1 hour
     LOCK: Final[int] = 30  # Lock: 30 seconds
 
-    # ==================== Cache ====================
     CACHE_REALTIME: Final[int] = 10  # Real-time data cache: 10 seconds
     CACHE_SHORT: Final[int] = 300  # Short-term cache: 5 minutes
     CACHE_MEDIUM: Final[int] = 1800  # Medium-term cache: 30 minutes
@@ -48,9 +40,6 @@ class TTL:
     CACHE_DAY: Final[int] = 86400  # Daily cache: 24 hours
 
 
-# ============================================================================
-# Namespace enum
-# ============================================================================
 class Namespace(StrEnum):
     """
     Redis namespaces.
@@ -65,9 +54,6 @@ class Namespace(StrEnum):
     QUEUE = "queue"
 
 
-# ============================================================================
-# Helper functions
-# ============================================================================
 def build_key(*parts: str) -> str:
     """
     Build a Redis key.

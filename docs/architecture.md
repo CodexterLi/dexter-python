@@ -160,7 +160,8 @@ flowchart TD
 1. 请求 ID：沿用或生成 `X-Request-ID`，见 [请求 ID 与链路追踪](features/可观测性/01-请求ID与链路追踪.md)。
 2. 链路追踪：加入调用方的 trace 或新开一条。
 3. CORS，然后是按来源拦截跨源写请求的 CSRF 防护，见 [跨源防护](features/接口约定/02-跨源防护.md)。
-4. 路由上的依赖：`/api/v1`、`/mcp` 和 OAuth 端点先过限流（见 [按 IP 限流](features/限流/01-按IP限流.md)），需要登录的再过认证：auth 自己的路由用 `CurrentUser`，其它服务用内核的 `CurrentUserId`（见 [会话与令牌](features/认证/01-会话与令牌.md)）。
+4. 路由上的依赖：`/api/v1` 和 OAuth 端点先过限流（见 [按 IP 限流](features/限流/01-按IP限流.md)），需要登录的再过认证：auth 自己的路由用 `CurrentUser`，其它服务用内核的 `CurrentUserId`（见 [会话与令牌](features/认证/01-会话与令牌.md)）。
+   `/mcp` 由 FastAPI 的 `app.mcp()` 提供，路由依赖对它不生效，限流和认证在它自己的中间件里做，规则是同一套（见 [MCP 工具接口](features/MCP/01-工具接口.md)）。
 5. 路由调用 service；抛出的异常由全局处理器转成统一错误体，见 [错误与响应](features/接口约定/01-错误与响应.md)。
 
 所有登录方式（密码、钱包、passkey、MCP 的 OAuth 授权）只负责证明「这是谁」，之后都走同一个开会话、签令牌的入口，所以登出和吊销对它们一样生效。其它服务每次请求都查 Redis 里的会话，所以在 auth 登出后，别的服务也立刻不认这个令牌。

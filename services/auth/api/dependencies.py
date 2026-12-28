@@ -32,9 +32,6 @@ def get_auth_service(db: DBSessionDep) -> AuthService:
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 
-# ============ User Authentication Dependencies ============
-
-
 async def get_current_user(
     request: Request,
     auth_service: AuthServiceDep,
@@ -62,15 +59,12 @@ async def get_current_active_user(
 
 
 async def get_current_superuser(
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> User:
-    """Get the current superuser."""
+    """Get the current active superuser."""
     if not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="Permission denied")
     return current_user
-
-
-# ============ API Key Authentication ============
 
 
 async def get_current_user_from_api_key(
@@ -100,9 +94,6 @@ async def get_current_user_from_api_key(
         ) from None
 
 
-# ============ Flexible Authentication (API Key or JWT) ============
-
-
 async def get_current_user_flexible(
     request: Request,
     auth_service: AuthServiceDep,
@@ -125,8 +116,6 @@ async def get_current_user_flexible(
     return user
 
 
-# ============ Rate Limiting ============
-
 RATE_LIMIT_AUTH = "auth"  # the endpoints that hand out tokens, on top of the general rule
 
 limit_auth_requests = rate_limit(
@@ -140,9 +129,6 @@ def get_passkey_service(db: DBSessionDep, auth_service: AuthServiceDep) -> Passk
 
 
 PasskeyServiceDep = Annotated[PasskeyService, Depends(get_passkey_service)]
-
-
-# ============ OAuth authorization of the MCP endpoint ============
 
 
 @cache

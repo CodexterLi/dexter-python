@@ -4,8 +4,8 @@ Redis keys for Cache / RateLimit / Queue
 Manages key generation per namespace.
 
 Key structure:
-    dexter:cache:prompt:{prompt_id}        # Prompt cache (Hash)
     dexter:cache:apikey:{key_hash}         # API key cache (String)
+    dexter:cache:{category}:{identifier}   # Generic cache
     dexter:ratelimit:{rule}:{client}       # Rate limit counter of one window (String)
     dexter:queue:stream:{name}             # Queue stream (Stream)
 """
@@ -21,27 +21,16 @@ class CacheKeys:
 
     Example:
         >>> from app.db.redis_keys import CacheKeys, TTL
-        >>> prompt_key = CacheKeys.prompt(123)
-        >>> await redis.setex(prompt_key, TTL.CACHE_LONG, data)
+        >>> key = CacheKeys.generic("item", "123")
+        >>> await redis.setex(key, TTL.CACHE_LONG, data)
     """
 
     _NS = Namespace.CACHE.value
-
-    # ==================== Prompt cache ====================
-
-    @classmethod
-    def prompt(cls, prompt_id: int | str) -> str:
-        """Prompt cache (Hash)."""
-        return build_key(cls._NS, "prompt", str(prompt_id))
-
-    # ==================== API key cache ====================
 
     @classmethod
     def api_key(cls, key_hash: str) -> str:
         """API key cache (String, JSON metadata)."""
         return build_key(cls._NS, "apikey", key_hash)
-
-    # ==================== Generic cache ====================
 
     @classmethod
     def generic(cls, category: str, identifier: str) -> str:
@@ -51,13 +40,6 @@ class CacheKeys:
         For ad-hoc or infrequently used cache scenarios.
         """
         return build_key(cls._NS, category, identifier)
-
-    # ==================== Pattern generators ====================
-
-    @classmethod
-    def pattern_prompts(cls) -> str:
-        """Match all prompt cache keys."""
-        return build_pattern(cls._NS, "prompt", "*")
 
 
 class RateLimitKeys:
@@ -81,8 +63,6 @@ class RateLimitKeys:
             client: Who is being limited (the client IP)
         """
         return build_key(cls._NS, rule, client)
-
-    # ==================== Pattern generators ====================
 
     @classmethod
     def pattern_by_rule(cls, rule: str) -> str:

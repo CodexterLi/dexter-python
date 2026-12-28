@@ -62,7 +62,6 @@ router = api_router(prefix=f"{API_PREFIX}/example", tags=["WebSocket"])
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    """Basic WebSocket endpoint."""
     await manager.connect(websocket)
 
     try:
@@ -109,7 +108,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
 @router.websocket("/ws/broadcast")
 async def websocket_broadcast_endpoint(websocket: WebSocket) -> None:
-    """Broadcast WebSocket endpoint."""
     await manager.connect(websocket)
 
     try:

@@ -67,9 +67,6 @@ _HTML_PAGE = {"content": {"text/html": {"schema": {"type": "string"}}}}
 _TOKEN_ERROR = {"model": OAuthErrorResponse}
 
 
-# ============ Metadata documents ============
-
-
 @router.get(
     RESOURCE_METADATA_PATH,
     summary="Protected resource metadata of the MCP endpoint",
@@ -113,9 +110,6 @@ async def server_metadata(config: OAuthConfigDep, response: Response) -> Authori
         authorization_response_iss_parameter_supported=True,
         client_id_metadata_document_supported=config.client_metadata_documents,
     )
-
-
-# ============ Authorization endpoint ============
 
 
 async def _session_user(request: Request, auth_service: AuthService) -> User | None:
@@ -267,9 +261,6 @@ async def decide(
 
     # 303: the browser must fetch the client's redirect URI with GET, not repeat this POST there.
     return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER, headers={"Cache-Control": "no-store"})
-
-
-# ============ Token endpoint ============
 
 
 def _token_error(status_code: int, code: str, description: str) -> JSONResponse:

@@ -132,7 +132,7 @@ Passkey（WebAuthn）是已有账号的另一种登录方式：用户先用别�
 
 ### MCP 接口
 
-`POST /mcp` 是 Model Context Protocol 的 streamable HTTP 端点，无状态：每个 POST 是一次完整的 JSON-RPC 往返，响应是 JSON，任何 worker 都能处理任何请求。`MCP_ENABLED` 为 true（默认）时存在。工具（`get_current_user`、`list_api_keys`，都是只读的）永远以通过认证的用户的身份执行，从不返回 secret。新工具加在 `services/auth/api/mcp/server.py`。
+`POST /mcp` 用的是 FastAPI 内置的 MCP server（`app.mcp()`，底层是 FastMCP），走 Model Context Protocol 的 streamable HTTP，无状态：每个 POST 是一次完整的 JSON-RPC 往返，响应是 JSON，任何 worker 都能处理任何请求。`MCP_ENABLED` 为 true（默认）时存在。工具（`get_current_user`、`list_api_keys`，都是只读的）永远以通过认证的用户的身份执行，从不返回 secret。新工具加在 `services/auth/api/mcp/server.py`。
 
 agent 带两种凭证之一：API Key（`X-Api-Key` + `X-Api-Secret`；请求里带了它就只按这把 key 判断），或用户授权给它的 OAuth access token。浏览器的会话令牌在这里不被接受，放在 Cookie 里或当 Bearer 都不行。
 

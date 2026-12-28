@@ -69,10 +69,6 @@ class StreamConsumer(ABC):
         ...         return True
     """
 
-    # =========================================================================
-    # Configuration (overridable by subclasses)
-    # =========================================================================
-
     stream_name: str
     """Queue name, used for logging and internal queue key generation (must be set by subclasses)"""
 
@@ -93,11 +89,7 @@ class StreamConsumer(ABC):
     """Max retries per message; moved to the DLQ once exceeded"""
 
     claim_idle_ms: int = 60000
-    """Idle threshold for claiming pending messages (milliseconds), default 60 seconds"""
-
-    # =========================================================================
-    # Initialization
-    # =========================================================================
+    """Idle threshold for claiming pending messages on restart (milliseconds), default 60 seconds"""
 
     def __init__(
         self,
@@ -117,24 +109,17 @@ class StreamConsumer(ABC):
         self._running = False
         self._task: asyncio.Task[None] | None = None
 
-        # Build keys and names
-        # If stream_key is set, use the external Stream; otherwise use the internal queue
+        # If stream_key is set, use the external Stream; otherwise use the internal queue.
         if self.stream_key:
-            # External Stream mode
             self._stream_key = self.stream_key
             self._group_name = self.group_name or f"{self.stream_name}-consumer-group"
         else:
-            # Internal queue mode
             self._stream_key = QueueKeys.stream(self.stream_name)
             self._group_name = QueueKeys.consumer_group(self.stream_name)
 
-        # DLQ and consumer name always use internal naming
+        # DLQ and consumer name always use internal naming.
         self._dlq_key = QueueKeys.dlq(self.stream_name)
         self._consumer_name = QueueKeys.consumer_name(self.stream_name, instance_id)
-
-    # =========================================================================
-    # Lifecycle
-    # =========================================================================
 
     async def start(self) -> None:
         """Start the consumer."""
@@ -144,7 +129,6 @@ class StreamConsumer(ABC):
 
         logger.info(f"[{self.stream_name}] Starting consumer: {self._consumer_name}")
 
-        # Ensure the consumer group exists
         await self._ensure_group()
 
         self._running = True
@@ -176,10 +160,6 @@ class StreamConsumer(ABC):
         """Whether the consumer is running."""
         return self._running
 
-    # =========================================================================
-    # Abstract methods
-    # =========================================================================
-
     @abstractmethod
     async def process(self, message: StreamMessage) -> bool:
         """
@@ -188,13 +168,9 @@ class StreamConsumer(ABC):
         Subclasses must implement this method.
 
         Returns:
-            True on success (message is ACKed), False on failure (retried or moved to the DLQ).
+            True on success (message is ACKed), False on failure (left pending for restart recovery, or moved to DLQ).
         """
         pass
-
-    # =========================================================================
-    # Internal methods
-    # =========================================================================
 
     async def _ensure_group(self) -> None:
         """Ensure the consumer group exists."""
@@ -251,9 +227,8 @@ class StreamConsumer(ABC):
         logger.debug(f"[{self.stream_name}] Consumer loop stopped")
 
     async def _claim_pending(self) -> None:
-        """Claim and process pending messages (restart recovery)."""
+        """Claim and process idle pending messages once at consumer startup."""
         try:
-            # Fetch pending message info
             # [{"message_id", "consumer", "time_since_delivered", "times_delivered"}, ...]
             pending = cast(
                 "list[dict[str, Any]]",
@@ -272,13 +247,11 @@ class StreamConsumer(ABC):
 
             logger.info(f"[{self.stream_name}] Found {len(pending)} pending messages")
 
-            # Claim messages idle longer than the threshold
             msg_ids = [p["message_id"] for p in pending if p["time_since_delivered"] >= self.claim_idle_ms]
 
             if not msg_ids:
                 return
 
-            # Claim the messages via XCLAIM
             # [(id, fields), ...]
             claimed = cast(
                 "list[tuple[bytes | str, dict[Any, Any]]]",
@@ -293,9 +266,7 @@ class StreamConsumer(ABC):
 
             logger.info(f"[{self.stream_name}] Claimed {len(claimed)} pending messages")
 
-            # Process the claimed messages
             for msg_id, msg_data in claimed:
-                # Look up pending info to get the retry count
                 pending_info = next((p for p in pending if p["message_id"] == msg_id), None)
                 retry_count = pending_info["times_delivered"] if pending_info else 0
 
@@ -312,11 +283,9 @@ class StreamConsumer(ABC):
         retry_count: int = 0,
     ) -> None:
         """Decode a raw message (bytes keys/values) and dispatch it to process()."""
-        # Decode the message ID
         if isinstance(msg_id, bytes):
             msg_id = msg_id.decode("utf-8")
 
-        # Decode the message data
         decoded_data: dict[str, str] = {}
         for k, v in msg_data.items():
             key = k.decode("utf-8") if isinstance(k, bytes) else k
@@ -344,15 +313,12 @@ class StreamConsumer(ABC):
             traceparent=decoded_data.get(TRACE_HEADER),
         ) as span:
             try:
-                # Invoke the subclass handler
                 success = await self.process(message)
 
                 if success:
-                    # Success: ACK the message
                     await self._redis.xack(self._stream_key, self._group_name, msg_id)
                     logger.debug(f"[{self.stream_name}] Message {msg_id} processed and ACKed")
                 else:
-                    # Processing failed
                     span.set_status(Status(StatusCode.ERROR))
                     await self._handle_failure(message, "Process returned False")
 
@@ -362,19 +328,17 @@ class StreamConsumer(ABC):
                 await self._handle_failure(message, str(e))
 
     async def _handle_failure(self, message: StreamMessage, error: str) -> None:
-        """Handle a failed message: keep it pending for retry, or move it to the DLQ after max retries."""
+        """Move to the DLQ after max retries; otherwise leave pending for restart recovery."""
         if message.retry_count >= self.max_retries:
-            # Max retries exceeded; move to the DLQ
             await self._move_to_dlq(message, error)
-            # ACK the original message (removes it from pending)
             await self._redis.xack(self._stream_key, self._group_name, message.id)
             logger.warning(
                 f"[{self.stream_name}] Message {message.id} moved to DLQ after {message.retry_count} retries"
             )
         else:
-            # Keep it pending; it will be claimed again later
+            # Left pending; _claim_pending() reclaims idle pending messages on consumer restart.
             logger.debug(
-                f"[{self.stream_name}] Message {message.id} will be retried "
+                f"[{self.stream_name}] Message {message.id} left pending for restart recovery "
                 f"(attempt {message.retry_count + 1}/{self.max_retries})"
             )
 
@@ -393,21 +357,12 @@ class StreamConsumer(ABC):
 
         await self._redis.xadd(self._dlq_key, dlq_data)
 
-    # =========================================================================
-    # Status query
-    # =========================================================================
-
     async def get_status(self) -> dict[str, Any]:
         """Get consumer status as a dict."""
         try:
-            # Stream length
             stream_len = await self._redis.xlen(self._stream_key)
-
-            # Pending count
             pending_info = await self._redis.xpending(self._stream_key, self._group_name)
             pending_count = pending_info["pending"] if pending_info else 0
-
-            # DLQ length
             dlq_len = await self._redis.xlen(self._dlq_key)
 
             return {

@@ -8,7 +8,7 @@ from fastapi import HTTPException, status
 
 from app.api.routing import api_router
 from app.core.responses import created
-from services.auth.api.dependencies import AuthServiceDep, CurrentUser
+from services.auth.api.dependencies import AuthServiceDep, SuperUser
 from services.auth.schemas import UserCreate, UserResponse
 
 router = api_router()
@@ -22,15 +22,9 @@ router = api_router()
 )
 async def register_user(
     user_in: UserCreate,
-    current_user: CurrentUser,
+    _current_user: SuperUser,
     auth_service: AuthServiceDep,
 ) -> Any:
-    if not current_user.is_superuser:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied",
-        )
-
     try:
         user = await auth_service.register_user(user_in)
         return created(data=UserResponse.from_user(user))

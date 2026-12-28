@@ -8,7 +8,7 @@ authors = [
 ]
 dependencies = [
     # ============ Web Framework Core ============
-    "fastapi>=0.168.3", # FastAPI web framework - high-performance async API framework
+    "fastapi[mcp]>=0.169.1",     # FastAPI web framework - the mcp extra brings FastMCP, behind app.mcp()
     "scalar-fastapi>=1.11.0",      # Scalar API Reference - external-facing API docs UI
     "uvicorn[standard]>=0.54.0", # ASGI server for the API and the development CLI
     "gunicorn>=27.0.1",          # WSGI/ASGI server - multi-process manager for production
@@ -39,7 +39,7 @@ dependencies = [
     # ============ Web3 / Wallet ============
     "web3>=8.0.0",               # Web3 - EVM wallet signature verification
     # ============ AI Agents ============
-    "mcp>=2.3.0",                # Model Context Protocol SDK - the /mcp endpoint for AI agents
+    "mcp>=2.3.0",                # Model Context Protocol SDK - what FastMCP is built on; the endpoint names one of its types
     # ============ Scheduled Tasks ============
     "procrastinate>=3.12.0",     # Task queue and periodic jobs stored in PostgreSQL - safe with several workers
     "psycopg[binary]>=3.3.10",   # PostgreSQL driver (psycopg 3) that Procrastinate requires; binary needs no libpq

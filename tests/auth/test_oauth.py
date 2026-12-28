@@ -8,7 +8,8 @@ The services are the real ones, on the in-memory Redis and user repository.
 import base64
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -23,7 +24,8 @@ from httpx2 import Response
 from app.core.exceptions import register_exception_handlers
 from app.core.security.public_fetch import FetchedDocument
 from services.auth.api.dependencies import CurrentUser, get_auth_service, get_oauth_config, get_oauth_service
-from services.auth.api.mcp import MCP_PATH, TOOL_GET_CURRENT_USER
+from services.auth.api.mcp import MCP_PATH, TOOL_GET_CURRENT_USER, add_mcp
+from services.auth.api.mcp.auth import Services
 from services.auth.api.router import build_api_router
 from services.auth.config import OAuthClientSettings, Settings
 from services.auth.main import app as main_app
@@ -108,7 +110,7 @@ def documents() -> Documents:
 def client(redis: fakeredis.FakeAsyncRedis, users: FakeUserRepository, documents: Documents) -> Iterator[TestClient]:
     app = FastAPI()
     register_exception_handlers(app)
-    app.include_router(build_api_router(mcp_enabled=True, oauth_enabled=True))
+    app.include_router(build_api_router(oauth_enabled=True))
 
     @app.get("/whoami")
     async def whoami(current_user: CurrentUser) -> dict[str, str]:
@@ -124,6 +126,12 @@ def client(redis: fakeredis.FakeAsyncRedis, users: FakeUserRepository, documents
     app.dependency_overrides[get_auth_service] = auth_service
     app.dependency_overrides[get_oauth_config] = lambda: CONFIG
     app.dependency_overrides[get_oauth_service] = oauth_service
+
+    @asynccontextmanager
+    async def mcp_services() -> AsyncIterator[Services]:
+        yield Services(auth=auth_service(), oauth=oauth_service())
+
+    add_mcp(app, oauth_enabled=True, services=mcp_services)
     # One event loop for the whole test, so the in-memory Redis is used from a single loop.
     with TestClient(app, raise_server_exceptions=False, follow_redirects=False) as test_client:
         yield test_client

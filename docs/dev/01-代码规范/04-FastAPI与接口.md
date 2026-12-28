@@ -74,7 +74,7 @@ await notifier.send(order_id, request_id=get_request_id())
 logger.info(f"[{uuid.uuid4()}] Payment confirmed")
 ```
 
-`RequestIDMiddleware` 必须最后注册（最外层），这样 CORS 预检和 CSRF 拒绝的响应也带 `X-Request-ID`。
+`RequestIDMiddleware` 必须最后注册（最外层，`tests/test_architecture.py` 守着每个服务），这样 CORS 预检和 CSRF 拒绝的响应也带 `X-Request-ID`。
 未预期错误的处理器运行在中间件栈之外，新增这一类处理器时要像 `internal_exception_handler` 一样自己补响应头。
 
 ### 链路追踪
@@ -134,10 +134,18 @@ OpenAPI 文案用英文，写在装饰器参数（`summary=` / `description=`）
 
 ### 认证与限流的接入
 
-- 新挂到 `/api/v1` 下的 router 必须带上 `API_ROUTER_OPTIONS`（`app/api/dependencies.py`）：它挂着 `api` 限流，`tests/test_rate_limit.py` 和 `tests/example/test_example.py` 检查。认证服务发令牌的接口在路由装饰器里另加 `dependencies=[Depends(limit_auth_requests)]`（`services/auth/api/dependencies.py`）。
+- 新挂到 `/api/v1` 下的 router 必须带上 `API_ROUTER_OPTIONS`（`app/api/dependencies.py`）：它挂着 `api` 限流与 429 响应定义，`tests/test_architecture.py` 检查每个服务的所有 `/api/v1` 路由，`tests/test_rate_limit.py` 验证运行期行为。认证服务发令牌的接口在路由装饰器里另加 `dependencies=[Depends(limit_auth_requests)]`（`services/auth/api/dependencies.py`）。
 - 需要登录的路由用依赖认人，路由不自己验令牌：认证服务里用 `CurrentUser` 等（`services/auth/api/dependencies.py`），别的服务用内核的 `CurrentUserId`（`app/api/auth.py`，只给用户 ID）。认证服务的 service 里用 `verify_token()` 得到 `TokenClaims`。签发只走 `services/auth/security/tokens.py`，验签只走 `app/core/security/jwt.py`，PyJWT 只在这两处调用。
 - 新增登录方式必须走 `AuthService.start_session()` 签发令牌，不要直接调 `create_access_token()`：本服务自己签的令牌如果不指向一个存活的会话，认证时一律 401。机制见 [会话与令牌](../../features/认证/01-会话与令牌.md)。
 
 ### MCP 工具
 
-加工具就在 `services/auth/api/mcp/server.py` 里加：工具从闭包里拿已认证的用户，**绝不从参数里读用户**；失败只回一句通用的话，原因进日志；结果里没有值的字段不出现、空列表是 `[]`、永远不带 secret 或哈希。工具改名会让调用它的 agent 全部失效。机制见 [MCP 工具接口](../../features/MCP/01-工具接口.md)。
+加工具就在 `services/auth/api/mcp/server.py` 的 `_add_tools()` 里加一个带 `@server.tool` 的函数，docstring 就是 agent 看到的说明：
+
+- 用 `CallerDep` 拿已认证的用户和 service，**绝不从参数里读用户**。
+- 工具的依赖用 `fastmcp.dependencies.Depends`，不用 FastAPI 的：只写 FastAPI 的 `Depends()`，FastMCP 会把它当成让 agent 填的参数。FastAPI 的依赖（认证、限流）对 `app.mcp()` 也都不生效。
+- 不用自己兜异常：没料到的失败统一只回一句通用的话，原因进日志。要让 agent 看到原因时抛 `ToolError`，写它能据此行动的话。
+- 结果是 `_ToolOutput` 的子类，可选字段带 `exclude_if=_has_no_value`：没有值的字段不出现、空列表是 `[]`、永远不带 secret 或哈希。不要用自定义序列化器去掉空字段，那样 agent 拿到的 `outputSchema` 里字段也没了。
+- 工具改名会让调用它的 agent 全部失效。
+
+机制见 [MCP 工具接口](../../features/MCP/01-工具接口.md)。

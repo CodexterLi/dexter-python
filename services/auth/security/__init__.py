@@ -14,7 +14,6 @@ from app.core.security.jwt import (
     TOKEN_TYPE_MCP_REFRESH,
     TOKEN_TYPE_REFRESH,
     TokenClaims,
-    TokenData,
 )
 from services.auth.security.apikey import (
     generate_api_key,
@@ -61,7 +60,6 @@ __all__ = [
     "TOKEN_TYPE_REFRESH",
     "SignInMessage",
     "TokenClaims",
-    "TokenData",
     "checksum_address",
     "clear_auth_cookies",
     "create_access_token",

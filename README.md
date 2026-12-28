@@ -132,7 +132,7 @@ Set `PASSKEY_RP_ID` to the site's domain (a bare domain, no scheme or port; chan
 
 ### MCP endpoint
 
-`POST /mcp` speaks the Model Context Protocol over streamable HTTP, stateless: every POST is one complete JSON-RPC exchange answered with JSON, so any worker can serve any request. It exists when `MCP_ENABLED` is true (the default). The tools (`get_current_user`, `list_api_keys`, both read-only) always act for the authenticated user and never return a secret. Add tools in `services/auth/api/mcp/server.py`.
+`POST /mcp` is FastAPI's built-in MCP server (`app.mcp()`, on FastMCP). It speaks the Model Context Protocol over streamable HTTP, stateless: every POST is one complete JSON-RPC exchange answered with JSON, so any worker can serve any request. It exists when `MCP_ENABLED` is true (the default). The tools (`get_current_user`, `list_api_keys`, both read-only) always act for the authenticated user and never return a secret. Add tools in `services/auth/api/mcp/server.py`.
 
 An agent brings one of two credentials: an API key (`X-Api-Key` + `X-Api-Secret`; a request that names one is judged on that key alone), or an OAuth access token a user granted it. The browser's session token is not accepted there, as a cookie or as a bearer token.
 

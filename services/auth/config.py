@@ -22,7 +22,6 @@ class OAuthClientSettings(BaseModel):
 class Settings(BaseSettings):
     """Settings of the authentication service."""
 
-    # ============ Token signing ============
     # services/auth is the one issuer: it signs with an Ed25519 private key (EdDSA) and serves the
     # public key at /.well-known/jwks.json. Issuer and verification keys are kernel settings
     # (JWT_ISSUER, JWT_PUBLIC_KEYS, JWT_TRUSTED_PUBLIC_KEYS).
@@ -39,8 +38,7 @@ class Settings(BaseSettings):
     # Refresh token expiration (days); also how long a session lives without being refreshed.
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # ============ Wallet sign-in (EIP-4361) ============
-    # The Sign-In with Ethereum message a wallet shows its user and signs to log in. The values
+    # Wallet sign-in (EIP-4361): the message a wallet shows its user and signs to log in. The values
     # are checked when the settings load, so one that would render a malformed message stops the startup.
     # host[:port] of the site asking for the signature; wallets warn when the page differs.
     SIWE_DOMAIN: str = Field(default="localhost:5173", min_length=1)
@@ -50,8 +48,7 @@ class Settings(BaseSettings):
     # How long an issued message may be signed and returned (seconds); each one works once.
     SIWE_NONCE_TTL_SECONDS: int = Field(default=300, gt=0)
 
-    # ============ Passkeys (WebAuthn) ============
-    # Signing in with a device credential, as an additional way into an existing account.
+    # Passkeys (WebAuthn): signing in with a device credential as an additional way into an existing account.
     # The values are checked when the settings load, so a malformed one stops the startup.
     # The domain passkeys are bound to: a bare domain, no scheme or port. Changing it later orphans every passkey.
     PASSKEY_RP_ID: str = Field(default="localhost", min_length=1)
@@ -59,13 +56,11 @@ class Settings(BaseSettings):
     PASSKEY_ORIGINS: list[str] = Field(default=["http://localhost:5173"], min_length=1)  # Pages allowed to use passkeys
     PASSKEY_CHALLENGE_TTL_SECONDS: int = Field(default=300, gt=0)  # How long the user has to complete a ceremony
 
-    # ============ Rate limiting ============
-    # Password login, wallet nonce / login, token refresh: the endpoints open to guessing and flooding,
-    # limited on top of the general rule of every route (RATE_LIMIT_API_*, a kernel setting).
+    # Stricter rate limit for token-issuing and consent endpoints (password, wallet, passkey, token refresh,
+    # and /oauth/authorize; see TOKEN_ENDPOINTS in tests/test_rate_limit.py), on top of RATE_LIMIT_API_*.
     RATE_LIMIT_AUTH_REQUESTS: int = Field(default=20, ge=0)  # 0 = no limit
     RATE_LIMIT_AUTH_WINDOW_SECONDS: int = Field(default=60, gt=0)
 
-    # ============ MCP ============
     # Model Context Protocol endpoint (POST /mcp): lets AI agents call the service's tools.
     # Callers authenticate with an API key (X-Api-Key / X-Api-Secret), or with a token a user
     # granted them through the OAuth authorization server below.
@@ -84,11 +79,9 @@ class Settings(BaseSettings):
     # Accept clients that identify themselves with a Client ID Metadata Document (an https URL).
     MCP_OAUTH_CLIENT_METADATA_DOCUMENTS: bool = True
 
-    # ============ Cookie ============
     COOKIE_SECURE: bool = False  # False in development, True in production
     COOKIE_DOMAIN: str | None = None  # If set, cookies are only valid for this domain
 
-    # ============ TOTP ============
     TOTP_ISSUER: str = "dexter"  # TOTP issuer name
     TOTP_ENCRYPTION_SALT: str = "totp_encryption_salt_v1"  # Salt for TOTP encryption
 

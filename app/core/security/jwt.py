@@ -21,7 +21,6 @@ from uuid import UUID
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from pydantic import BaseModel
 
 from app.config.settings import Settings, settings
 from app.core.logging import logger
@@ -52,16 +51,6 @@ TOKEN_TYPE_MCP_REFRESH = "mcp_refresh"
 # Where services/auth creates a development signing key when the configuration names none, and
 # where the other services look for its public half outside production. *.pem is git-ignored.
 DEV_SIGNING_KEY_FILE = "jwt.dev.pem"
-
-
-class TokenData(BaseModel):
-    """Claims every token carries."""
-
-    iss: str | None = None
-    sub: str | None = None
-    exp: int | None = None
-    iat: int | None = None
-    token_type: str | None = None
 
 
 @dataclass(frozen=True)

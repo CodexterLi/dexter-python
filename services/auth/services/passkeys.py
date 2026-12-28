@@ -69,8 +69,6 @@ class PasskeyService:
         # Starts the session of a sign-in: the same path every other login takes.
         self.auth_service = auth_service
 
-    # ============ Registration ============
-
     async def begin_registration(self, user: User) -> dict[str, Any]:
         """
         Return the WebAuthn options for creating a passkey for a signed-in user.
@@ -163,8 +161,6 @@ class PasskeyService:
         await self.db.commit()
         return created
 
-    # ============ Management ============
-
     async def list_passkeys(self, user_id: UUID) -> list[Passkey]:
         """List the passkeys of a user, newest first."""
         return await self.passkey_repository.list_by_user_id(user_id)
@@ -179,8 +175,6 @@ class PasskeyService:
         await self.db.commit()
         if not deleted:
             raise PasskeyNotFoundException()
-
-    # ============ Sign-in ============
 
     async def begin_sign_in(self) -> dict[str, Any]:
         """Return the WebAuthn options for signing in with whichever passkey the user picks."""

@@ -18,15 +18,12 @@ SECRET_KEY_MIN_LENGTH = 32
 class Settings(BaseSettings):
     """Settings of the shared kernel."""
 
-    # ============ Environment ============
     ENVIRONMENT: str = "development"  # production, development, test
 
-    # ============ Security ============
     # Encrypts sensitive data at rest (TOTP secrets, stored credentials). Production refuses to
     # start on the placeholder or on fewer than SECRET_KEY_MIN_LENGTH characters (require_secret_key).
     SECRET_KEY: str = SECRET_KEY_PLACEHOLDER
 
-    # ============ Token verification ============
     # Tokens are signed with an Ed25519 key (EdDSA) by services/auth alone; every service
     # verifies them with public keys (app.core.security.jwt).
     JWT_ISSUER: str = "dexter-python"  # "iss" claim; verifiers accept only this issuer
@@ -42,7 +39,6 @@ class Settings(BaseSettings):
     # session here and are accepted on the signature alone.
     JWT_TRUSTED_PUBLIC_KEYS: list[str] = []
 
-    # ============ Rate limiting ============
     # Requests allowed per client IP in each window, counted in Redis so every worker shares the count.
     # The client IP is the peer address the server reports: behind a reverse proxy the server must be
     # told to trust it (uvicorn --proxy-headers --forwarded-allow-ips, or FORWARDED_ALLOW_IPS),
@@ -55,7 +51,6 @@ class Settings(BaseSettings):
     RATE_LIMIT_API_REQUESTS: int = Field(default=600, ge=0)  # 0 = no limit
     RATE_LIMIT_API_WINDOW_SECONDS: int = Field(default=60, gt=0)
 
-    # ============ Telemetry (OpenTelemetry) ============
     # Traces and metrics, sent to a collector over OTLP/HTTP. Requests get a trace ID for their
     # logs either way; this only decides whether anything is exported. Enabled without a
     # well-formed endpoint, the process refuses to start.
@@ -65,7 +60,6 @@ class Settings(BaseSettings):
     # Share of the traces that start here which are recorded; a caller's sampling decision is followed.
     TELEMETRY_SAMPLE_RATIO: float = Field(default=1.0, ge=0.0, le=1.0)
 
-    # ============ Redis ============
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_DB: int = 0
@@ -77,7 +71,6 @@ class Settings(BaseSettings):
     REDIS_POOL_MIN_SIZE: int = 5  # Minimum pool connections
     REDIS_POOL_MAX_SIZE: int = 20  # Maximum pool connections
 
-    # ============ Database ============
     DATABASE_URL: str | None = None
     DB_USER: str | None = None
     DB_PASSWORD: str | None = None
@@ -87,20 +80,15 @@ class Settings(BaseSettings):
     DB_SSL: bool = False
     DB_ECHO: bool = False  # Whether to log SQL statements
 
-    # ============ Logging ============
     LOG_LEVEL: str = "INFO"
 
-    # ============ CORS ============
     CORS_ORIGINS: list[str] = ["*"]
 
-    # ============ Worker ============
     WORKER_INSTANCE_ID: str | None = None
     WORKER_SHUTDOWN_TIMEOUT_SECONDS: int = 30
 
-    # ============ Scheduler ============
     SCHEDULER_ENABLED: bool = False
 
-    # ============ Queue Worker ============
     QUEUE_WORKER_ENABLED: bool = False
     QUEUE_WORKER_CONSUMERS: list[str] = []
 

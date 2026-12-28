@@ -28,62 +28,22 @@
 
 ## 命名规范
 
-### 模块和文件
+基础命名风格（`snake_case` 模块/函数/变量、`PascalCase` 类、`UPPER_SNAKE_CASE` 常量）由 ruff `N` 强制检查；下面只写工具管不到的语义约定。
+
+### 领域异常
 
 ```python
-# ✅ Good - snake_case, short and meaningful
-user_repository.py
-api_key.py
+# ✅ Good - business semantics in the name, *Exception suffix
+class InvalidCredentialsException(UnauthorizedException): ...
 
-# ❌ Bad
-userRepository.py
-APIKey.py
+
+# ❌ Bad - vague name
+class MyError(Exception): ...
 ```
 
-### 变量和函数
+> 说明：领域与业务异常（继承自 `APIException` 或表示可预期业务失败）统一使用 `Exception` 后缀，与 FastAPI 的 `HTTPException` 保持一致；底层内部机制模块的工具异常（如 `DecryptionError`、`FetchError`）可使用 `Error` 后缀。
 
-```python
-# ✅ Good - snake_case, functions start with a verb
-user_id = uuid.uuid7()
-
-
-async def get_user_by_id(user_id: UUID) -> User | None: ...
-
-
-# ❌ Bad
-userId = 123  # camelCase
-
-
-def GetUserById(): ...  # PascalCase function
-def data(): ...  # meaningless name
-```
-
-### 类、常量、异常
-
-```python
-# ✅ Good
-class ApiKeyService: ...
-
-
-class InvalidCredentialsException(UnauthorizedException): ...  # business semantics in the name
-
-
-ACCESS_TOKEN_COOKIE_NAME = "access_token"
-
-
-# ❌ Bad
-class api_key_service: ...
-
-
-class MyError(Exception): ...  # says nothing about the failure
-
-
-accessTokenCookieName = "access_token"
-```
-
-> 说明：PEP 8 建议异常类用 `Error` 后缀；本仓库统一使用 `Exception` 后缀，与 FastAPI 的 `HTTPException` 及既有代码保持一致。两者取其一、全库统一，不混用。
-
-### 布尔和私有成员
+### 布尔与私有成员
 
 ```python
 # ✅ Good
@@ -132,18 +92,7 @@ STATUS_ACTIVE = "active"  # bare constants scattered through business code
 
 ## 类型注解
 
-```python
-# ✅ Good - modern syntax; annotate all public signatures including returns
-async def get_by_id(self, user_id: UUID) -> User | None: ...
-def group_by_user(keys: list[ApiKey]) -> dict[UUID, list[ApiKey]]: ...
-
-
-# ❌ Bad - legacy typing aliases / missing annotations
-from typing import Optional, List
-
-
-async def get_by_id(self, user_id) -> Optional[User]: ...
-```
+使用现代类型语法（`X | None`、内置泛型；遗留 `Optional`/`List` 由 ruff `UP` 拦截），并为所有函数参数和返回值写完整注解（`mypy --strict` 强制）。
 
 ```python
 # ✅ Good - Annotated dependency aliases defined once, reused across routes
@@ -160,20 +109,8 @@ async def me(current_user: User = Depends(get_current_user)) -> Any: ...
 
 ## 代码风格
 
-### 导入
-
-```python
-# ✅ Good - stdlib / third-party / first-party groups (ruff isort enforces)
-from datetime import UTC, datetime
-
-from fastapi import APIRouter
-from sqlalchemy import select
-
-from app.core.logging import logger
-from app.core.time import utc_now
-```
-
-函数内 import 仅允许用于打破循环依赖或延迟加载重依赖，且必须留英文注释说明原因。
+- **导入**：分组排序由 ruff `I` 强制；函数内 import 仅允许用于打破循环依赖或延迟加载重依赖，且必须留英文注释说明原因。
+- **字符串**：格式化统一用 f-string，不手写 `+ str(...)` 拼接。
 
 ### 早返回
 
@@ -201,15 +138,5 @@ enabled = {job_id: job for job_id, job in registry.items() if job.config.enabled
 
 # ❌ Bad - nested multi-condition comprehension; write a plain loop instead
 result = [f(x) for xs in data if xs for x in xs if g(x) and h(x)]
-```
-
-### 字符串
-
-```python
-# ✅ Good - f-string
-logger.info(f"Worker starting, instance_id={instance_id}")
-
-# ❌ Bad
-logger.info("Worker starting, instance_id=" + str(instance_id))
 ```
 
