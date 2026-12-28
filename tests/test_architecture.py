@@ -19,7 +19,6 @@ from app.core.time import utc_now
 from app.http.dependencies import API_PREFIX, limit_api_requests
 from app.http.docs import SCALAR_DOCS_PATH, register_api_docs
 from app.http.routing import ContractRoute
-from services.auth.api.router import api_router
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import DeclarativeBase
@@ -86,9 +85,6 @@ def test_scalar_docs_route_is_registered_outside_openapi_schema() -> None:
 
 
 def test_openapi_schema_includes_request_and_response_descriptions() -> None:
-    schema = api_router.openapi_schema if hasattr(api_router, "openapi_schema") else None
-    assert schema is None
-
     from services.auth.main import app
 
     openapi = app.openapi()

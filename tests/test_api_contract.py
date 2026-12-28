@@ -408,7 +408,9 @@ def test_every_documented_route_omits_fields_without_a_value() -> None:
         assert context.route.response_model_exclude_none, context.path
         checked.update((context.path_format, method.lower()) for method in context.route.methods)
 
-    assert checked == {(path, method) for path, item in app.openapi()["paths"].items() for method in item}
+    documented = {(path, method) for path, item in app.openapi()["paths"].items() for method in item}
+    # app.mcp() answers this one with JSON-RPC: it is no route of ours (see tests/test_mcp.py).
+    assert checked == documented - {(MCP_PATH, "post")}
 
 
 def test_response_helpers_omit_fields_without_a_value() -> None:

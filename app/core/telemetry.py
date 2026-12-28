@@ -236,8 +236,8 @@ class Telemetry:
     def install(self) -> None:
         """Make these providers the ones OpenTelemetry hands out, process-wide.
 
-        FastAPI, the MCP SDK and app.core.tracing all look the providers up
-        there. OpenTelemetry accepts them once per process.
+        FastAPI and app.core.tracing both look the providers up there.
+        OpenTelemetry accepts them once per process.
         """
         trace.set_tracer_provider(self.tracer_provider)
         # Only the W3C traceparent header takes part in the contract with the other backends.

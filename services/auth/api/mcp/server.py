@@ -1,84 +1,66 @@
 """
 MCP server and tools
 
-The endpoint speaks MCP's streamable HTTP transport in stateless mode: every
-POST is a complete JSON-RPC exchange answered with JSON, so any worker can
-serve any request and there is no session to keep.
+app.mcp() serves MCP's streamable HTTP transport in stateless mode: every POST
+is a complete JSON-RPC exchange, so any worker can serve any request and there
+is no session to keep.
 
-A server is built per request and bound to the authenticated user. A tool never
-trusts an argument for who the caller is: the user comes from the closure, so a
-tool can only ever act for the caller.
+A tool never trusts an argument for who the caller is: it takes a CallerDep,
+which is the user the request was authenticated as and is not offered to the
+agent as an argument, so a tool can only ever act for the caller.
 """
 
+import asyncio
 import logging
-from collections.abc import MutableMapping
-from dataclasses import replace
 from datetime import datetime
-from typing import Any
+from functools import partial
 from uuid import UUID
 
-from fastapi import Request, Response
-from mcp.server._otel import OpenTelemetryMiddleware
-from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
-from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
-from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
-from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
+import fastmcp
+from fastapi import FastAPI
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from mcp.types import CallToolRequestParams, ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.routing import Route
 
 from app.core.logging import logger
-from services.auth.models.user import User
-from services.auth.services import AuthService
+from app.core.tracing import record_exception, start_span
+from services.auth.api.mcp.auth import AgentAuth, CallerDep, OpenServices, open_services
+from services.auth.api.mcp.openapi import MCP_PATH, document_endpoint
 
 # Identify this server to MCP clients. Bump the version when a tool is added,
 # removed or changes its shape.
 SERVER_NAME = "dexter-api"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 # Tool names. They are part of the interface agents program against: renaming
 # one breaks every agent that calls it.
 TOOL_GET_CURRENT_USER = "get_current_user"
 TOOL_LIST_API_KEYS = "list_api_keys"
 
-# What a tool reports when its service call fails. The cause is logged, not sent:
-# an agent has no use for a database error and must not be handed one.
+# What a tool reports when it fails. The cause is logged, not sent: an agent has
+# no use for a database error and must not be handed one.
 TOOL_FAILED = "The request could not be completed; try again later"
 
-# The application authenticates every request and rejects cross-origin browser
-# writes itself, and it is reached through a reverse proxy under its public host
-# name. The SDK's Host / Origin allow-list is meant for servers on localhost.
-_TRANSPORT_SECURITY = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+READ_ONLY = ToolAnnotations(readOnlyHint=True)
 
 
-# A server lives for one request, and the SDK reports each start and stop at INFO.
-logging.getLogger("mcp.server").setLevel(logging.WARNING)
-
-
-class RequestTraceMiddleware(OpenTelemetryMiddleware):
-    """The SDK's span for each MCP message, kept inside the trace of the HTTP request.
-
-    The SDK parents that span on the trace context an MCP client may put into
-    the message's `_meta`. Over HTTP the caller's trace arrives in the
-    traceparent header, which the request's server span has already joined. A
-    second trace named inside the body would split one request over two traces
-    and leave its log records pointing at the wrong one, so the span is opened
-    without the `_meta` and becomes a child of the request's span.
-    """
-
-    async def __call__(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
-        async def handle(_ctx: ServerRequestContext[Any, Any]) -> HandlerResult:
-            # The handlers still see the message as it was sent.
-            return await call_next(ctx)
-
-        return await super().__call__(replace(ctx, meta=None), handle)
+def _has_no_value(value: object) -> bool:
+    return value is None
 
 
 class _ToolOutput(BaseModel):
-    """Base of tool results: a field without a value is left out, never sent as null."""
+    """Base of tool results, read from the model of the same fields.
 
-    @model_serializer(mode="wrap")
-    def _omit_fields_without_a_value(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return {name: value for name, value in handler(self).items() if value is not None}
+    A field without a value is left out, never sent as null: declare an optional field
+    with `exclude_if=_has_no_value`. A serializer that drops them would do the same to
+    the result, but it hides the fields from the output schema agents are given.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserOutput(_ToolOutput):
@@ -86,12 +68,18 @@ class UserOutput(_ToolOutput):
 
     id: UUID = Field(description="User ID (UUID)")
     username: str = Field(description="Username")
-    email: str | None = Field(default=None, description="Email address; absent when the account has none")
+    email: str | None = Field(
+        default=None, exclude_if=_has_no_value, description="Email address; absent when the account has none"
+    )
     wallet_address: str | None = Field(
-        default=None, description="The user's EVM wallet address, lower-case; absent when the account has none"
+        default=None,
+        exclude_if=_has_no_value,
+        description="The user's EVM wallet address, lower-case; absent when the account has none",
     )
     is_active: bool = Field(description="Whether the account is enabled")
-    created_at: datetime | None = Field(default=None, description="When the account was created")
+    created_at: datetime | None = Field(
+        default=None, exclude_if=_has_no_value, description="When the account was created"
+    )
 
 
 class ApiKeyOutput(_ToolOutput):
@@ -102,12 +90,14 @@ class ApiKeyOutput(_ToolOutput):
     key: str = Field(description="The public key identifier; the secret is never returned")
     is_active: bool = Field(description="False once the key was revoked")
     expires_at: datetime | None = Field(
-        default=None, description="When the key stops working; absent when it never expires"
+        default=None, exclude_if=_has_no_value, description="When the key stops working; absent when it never expires"
     )
     last_used_at: datetime | None = Field(
-        default=None, description="Last time the key authenticated a request; absent when never used"
+        default=None,
+        exclude_if=_has_no_value,
+        description="Last time the key authenticated a request; absent when never used",
     )
-    created_at: datetime | None = Field(default=None, description="When the key was created")
+    created_at: datetime | None = Field(default=None, exclude_if=_has_no_value, description="When the key was created")
 
 
 class ApiKeysOutput(_ToolOutput):
@@ -116,94 +106,95 @@ class ApiKeysOutput(_ToolOutput):
     api_keys: list[ApiKeyOutput] = Field(description="The caller's API keys, newest first")
 
 
-def build_server(user: User, auth_service: AuthService) -> MCPServer:
-    """Build the server one authenticated user talks to.
+def _add_tools(server: FastMCP) -> None:
+    """Register the tools.
 
-    Both tools are read-only examples of the pattern: take the user from the
-    closure, call one service, return a typed result. To expose a new capability,
-    add a tool here.
+    Both are read-only examples of the pattern: take the caller, call one service,
+    return a typed result. The docstring is what agents read. To expose a new
+    capability, add a tool here.
     """
-    server = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
-    server.middleware[:] = [
-        RequestTraceMiddleware() if isinstance(middleware, OpenTelemetryMiddleware) else middleware
-        for middleware in server.middleware
-    ]
-    read_only = ToolAnnotations(readOnlyHint=True)
 
-    @server.tool(
-        name=TOOL_GET_CURRENT_USER,
-        description="Return the account the caller is authenticated as.",
-        annotations=read_only,
-    )
-    async def get_current_user() -> UserOutput:
-        return UserOutput(
-            id=user.id,
-            username=user.username,
-            email=user.email,
-            wallet_address=user.wallet_address,
-            is_active=user.is_active,
-            created_at=user.created_at,
-        )
+    @server.tool(name=TOOL_GET_CURRENT_USER, annotations=READ_ONLY)
+    async def get_current_user(caller: CallerDep) -> UserOutput:
+        """Return the account the caller is authenticated as."""
+        return UserOutput.model_validate(caller.user)
 
-    @server.tool(
-        name=TOOL_LIST_API_KEYS,
-        description="List the caller's API keys. Secrets are never included.",
-        annotations=read_only,
-    )
-    async def list_api_keys() -> ApiKeysOutput:
-        try:
-            keys = await auth_service.list_api_keys(user.id)
-        except Exception as e:
-            raise _tool_failed(TOOL_LIST_API_KEYS, user, e) from None
-        return ApiKeysOutput(
-            api_keys=[
-                ApiKeyOutput(
-                    id=key.id,
-                    name=key.name,
-                    key=key.key,
-                    is_active=key.is_active,
-                    expires_at=key.expires_at,
-                    last_used_at=key.last_used_at,
-                    created_at=key.created_at,
-                )
-                for key in keys
-            ]
-        )
-
-    return server
+    @server.tool(name=TOOL_LIST_API_KEYS, annotations=READ_ONLY)
+    async def list_api_keys(caller: CallerDep) -> ApiKeysOutput:
+        """List the caller's API keys. Secrets are never included."""
+        keys = await caller.auth_service.list_api_keys(caller.user.id)
+        return ApiKeysOutput(api_keys=[ApiKeyOutput.model_validate(key) for key in keys])
 
 
-def _tool_failed(tool: str, user: User, cause: Exception) -> ToolError:
-    """Log why a tool call failed and return what the agent is told."""
-    logger.opt(exception=cause).error(f"MCP tool failed, tool={tool}, user_id={user.id}")
-    return ToolError(TOOL_FAILED)
+class ToolCallMiddleware(Middleware):
+    """One span per tool call, and one answer for every tool that fails unexpectedly."""
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[CallToolRequestParams],
+        call_next: CallNext[CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        name = context.message.name
+        with start_span(f"tools/call {name}", attributes={"gen_ai.tool.name": name}) as span:
+            try:
+                return await call_next(context)
+            except Exception as exc:
+                record_exception(span, exc.__cause__ or exc)
+                if isinstance(exc, ToolError) and exc.__cause__ is not None:
+                    # FastMCP has logged the cause and hidden it behind an error of its own.
+                    raise ToolError(TOOL_FAILED) from None
+                raise
+            except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as exc:
+                # FastMCP lets these through (a panic in a Rust extension is one). The requests of
+                # the whole process run in one task group, which such an exception would end: the
+                # endpoint would answer 500 from then on, until a restart.
+                record_exception(span, exc)
+                logger.opt(exception=exc).error(f"MCP tool failed, tool={name}")
+                raise ToolError(TOOL_FAILED) from None
 
 
-async def serve(server: MCPServer, request: Request) -> Response:
-    """Run one JSON-RPC exchange of `request` against `server` and return the answer.
+def _configure_fastmcp() -> None:
+    """Set what app.mcp() takes from FastMCP's global settings rather than as arguments."""
+    # Every answer is one JSON document; there is nothing to stream.
+    fastmcp.settings.json_response = True
+    # Except subscriptions/listen, which streams whatever the setting above says and would hold
+    # its database session for as long as a client stays. The tools never change while the
+    # process runs, so there is nothing to subscribe to.
+    fastmcp.settings.enable_subscriptions_listen = False
+    # FastMCP would parent its spans on the trace context an MCP client may put into the
+    # message's `_meta`. Over HTTP the caller's trace arrives in the traceparent header, which
+    # the request's server span has already joined; a second trace named inside the body would
+    # split one request over two. ToolCallMiddleware opens the span of a tool call instead.
+    fastmcp.settings.telemetry_mode = "off"
+    # The Host / Origin allow-list is meant for servers on localhost. The application is reached
+    # through a reverse proxy under its public host name, authenticates every request and
+    # rejects cross-origin browser writes itself (app.core.security.csrf).
+    fastmcp.settings.http_allowed_hosts = ["*"]
+    fastmcp.settings.http_allowed_origins = ["*"]
 
-    The exchange runs to completion here, inside the request, rather than while
-    the response is being sent: the database session the tools use is still open.
+
+def add_mcp(app: FastAPI, *, oauth_enabled: bool, services: OpenServices | None = None) -> None:
+    """Serve the MCP endpoint on `app`, which must run its lifespan for it to answer.
+
+    With OAuth the endpoint takes an API key or a granted access token; without
+    it, API keys only. Either way the session token of a browser opens nothing here.
+    Tests pass `services` to put their own behind the endpoint.
     """
-    server.streamable_http_app(json_response=True, stateless_http=True, transport_security=_TRANSPORT_SECURITY)
-    manager = server.session_manager
-
-    answer: dict[str, Any] = {"status": 500, "headers": []}
-    body = bytearray()
-
-    async def capture(message: MutableMapping[str, Any]) -> None:
-        if message["type"] == "http.response.start":
-            answer["status"] = message["status"]
-            answer["headers"] = message.get("headers", [])
-        elif message["type"] == "http.response.body":
-            body.extend(message.get("body", b""))
-
-    async with manager.run():
-        await manager.handle_request(request.scope, request.receive, capture)
-
-    headers = {
-        name.decode("latin-1"): value.decode("latin-1")
-        for name, value in answer["headers"]
-        if name.lower() != b"content-length"
-    }
-    return Response(content=bytes(body), status_code=answer["status"], headers=headers)
+    _configure_fastmcp()
+    server = app.mcp(
+        MCP_PATH,
+        name=SERVER_NAME,
+        version=SERVER_VERSION,
+        auth=AgentAuth(services or partial(open_services, oauth_enabled=oauth_enabled)),
+        middleware=[ToolCallMiddleware()],
+    )
+    _add_tools(server)
+    # FastMCP takes DELETE as well, for a client to end its session: a stateless server has none.
+    (route,) = (route for route in app.routes if isinstance(route, Route) and route.path == MCP_PATH)
+    route.methods = {"POST"}
+    document_endpoint(app, oauth_enabled=oauth_enabled)
+    # The SDK reports the end of every request's transport at INFO. Set on the logger itself:
+    # app.core.logging gives each logger a level of its own, so none is inherited.
+    logging.getLogger("mcp.server.streamable_http").setLevel(logging.WARNING)

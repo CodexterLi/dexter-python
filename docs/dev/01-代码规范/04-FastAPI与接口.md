@@ -140,4 +140,12 @@ OpenAPI 文案用英文，写在装饰器参数（`summary=` / `description=`）
 
 ### MCP 工具
 
-加工具就在 `services/auth/api/mcp/server.py` 里加：工具从闭包里拿已认证的用户，**绝不从参数里读用户**；失败只回一句通用的话，原因进日志；结果里没有值的字段不出现、空列表是 `[]`、永远不带 secret 或哈希。工具改名会让调用它的 agent 全部失效。机制见 [MCP 工具接口](../../features/MCP/01-工具接口.md)。
+加工具就在 `services/auth/api/mcp/server.py` 的 `_add_tools()` 里加一个带 `@server.tool` 的函数，docstring 就是 agent 看到的说明：
+
+- 用 `CallerDep` 拿已认证的用户和 service，**绝不从参数里读用户**。
+- 工具的依赖用 `fastmcp.dependencies.Depends`，不用 FastAPI 的：只写 FastAPI 的 `Depends()`，FastMCP 会把它当成让 agent 填的参数。FastAPI 的依赖（认证、限流）对 `app.mcp()` 也都不生效。
+- 不用自己兜异常：没料到的失败统一只回一句通用的话，原因进日志。要让 agent 看到原因时抛 `ToolError`，写它能据此行动的话。
+- 结果是 `_ToolOutput` 的子类，可选字段带 `exclude_if=_has_no_value`：没有值的字段不出现、空列表是 `[]`、永远不带 secret 或哈希。不要用自定义序列化器去掉空字段，那样 agent 拿到的 `outputSchema` 里字段也没了。
+- 工具改名会让调用它的 agent 全部失效。
+
+机制见 [MCP 工具接口](../../features/MCP/01-工具接口.md)。
