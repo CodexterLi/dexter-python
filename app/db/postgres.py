@@ -14,6 +14,8 @@ import urllib.parse
 from collections.abc import AsyncGenerator
 from typing import Any
 
+from fastapi.exceptions import ValidationException
+from pydantic import ValidationError
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -24,6 +26,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.config.settings import settings
+from app.core.exceptions import validation_message
 from app.core.logging import logger
 
 _engine: AsyncEngine | None = None
@@ -111,6 +114,8 @@ def get_engine() -> AsyncEngine:
         _engine = create_async_engine(
             get_database_url(),
             echo=settings.DB_ECHO,
+            # Keep the parameters of a statement out of SQLAlchemy's error messages and of echoed SQL.
+            hide_parameters=True,
             connect_args=get_connect_args(),
             **get_pool_config(),
         )
@@ -131,6 +136,20 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return _async_session_factory
 
 
+def _failure_text(exc: Exception) -> str:
+    """Describe a failure for the log.
+
+    Whatever fails in a request passes through its session, validation errors
+    included. Their own text quotes the submitted values, so they are described
+    by what was validated and which fields failed.
+    """
+    if isinstance(exc, ValidationError):
+        return f"{exc.title} is invalid: {validation_message(exc)}"
+    if isinstance(exc, ValidationException):
+        return f"{type(exc).__name__}: {validation_message(exc)}"
+    return str(exc)
+
+
 async def get_db() -> AsyncGenerator[AsyncSession]:
     """
     Dependency that provides a database session.
@@ -144,7 +163,7 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
             await session.commit()
         except Exception as e:
             await session.rollback()
-            logger.error(f"Database session error: {e}")
+            logger.error(f"Database session error: {_failure_text(e)}")
             raise
         finally:
             await session.close()

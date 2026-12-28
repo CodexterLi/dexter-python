@@ -72,7 +72,9 @@ def setup_logging(debug: bool = False) -> None:
     configured_level = settings.LOG_LEVEL.upper()
     level = "DEBUG" if debug or configured_level == "DEBUG" else configured_level
 
-    logger.add(sys.stdout, format=LOG_FORMAT, level=level, colorize=True)
+    # diagnose=False: loguru would otherwise write the value of every variable a traceback
+    # passes through, and with it the secrets the failing code was working on.
+    logger.add(sys.stdout, format=LOG_FORMAT, level=level, colorize=True, diagnose=False)
 
     logger.add(
         LOG_PATH / "app.log",
@@ -81,6 +83,7 @@ def setup_logging(debug: bool = False) -> None:
         format=LOG_FORMAT,
         level="DEBUG",
         compression="zip",
+        diagnose=False,
     )
 
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
