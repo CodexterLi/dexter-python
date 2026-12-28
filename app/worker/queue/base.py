@@ -28,6 +28,8 @@ from app.core.tracing import TRACE_HEADER, record_exception, start_span, untrace
 from app.db.redis_keys import QueueKeys
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from redis import asyncio as aioredis
     from redis.typing import EncodableT, FieldT
 
@@ -287,10 +289,16 @@ class StreamConsumer(ABC):
             msg_id = msg_id.decode("utf-8")
 
         decoded_data: dict[str, str] = {}
-        for k, v in msg_data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            value = v.decode("utf-8") if isinstance(v, bytes) else v
-            decoded_data[key] = value
+        try:
+            for k, v in msg_data.items():
+                key = k.decode("utf-8") if isinstance(k, bytes) else k
+                value = v.decode("utf-8") if isinstance(v, bytes) else v
+                decoded_data[key] = value
+        except UnicodeDecodeError as e:
+            # No retry can decode it. Left pending, it would stop every restart at this message.
+            await self._move_to_dlq(msg_id, msg_data, str(e), retry_count)
+            logger.error(f"[{self.stream_name}] Message {msg_id} is not valid UTF-8, moved to DLQ: {e}")
+            return
 
         message = StreamMessage(
             id=msg_id,
@@ -336,8 +344,7 @@ class StreamConsumer(ABC):
     async def _handle_failure(self, message: StreamMessage, error: str) -> None:
         """Move to the DLQ after max retries; otherwise leave pending for restart recovery."""
         if message.retry_count >= self.max_retries:
-            await self._move_to_dlq(message, error)
-            await self._redis.xack(self._stream_key, self._group_name, message.id)
+            await self._move_to_dlq(message.id, message.data, error, message.retry_count)
             logger.warning(
                 f"[{self.stream_name}] Message {message.id} moved to DLQ after {message.retry_count} retries"
             )
@@ -348,20 +355,21 @@ class StreamConsumer(ABC):
                 f"(attempt {message.retry_count + 1}/{self.max_retries})"
             )
 
-    async def _move_to_dlq(self, message: StreamMessage, error: str) -> None:
-        """Move a message to the dead-letter queue."""
+    async def _move_to_dlq(self, msg_id: str, fields: Mapping[Any, Any], error: str, retry_count: int) -> None:
+        """Write a message to the dead-letter queue, fields as they are, then ACK it."""
         # The message's own fields first: the bookkeeping below wins over a field of the same name.
-        dlq_data: dict[FieldT, EncodableT] = {}
-        dlq_data.update(message.data.items())
+        # Undecoded fields have bytes for names, so all names are bytes here.
+        dlq_data: dict[FieldT, EncodableT] = {k.encode() if isinstance(k, str) else k: v for k, v in fields.items()}
         dlq_data |= {
-            "_original_id": message.id,
-            "_original_stream": message.stream,
-            "_error": error,
-            "_retry_count": str(message.retry_count),
-            "_failed_at": str(int(time.time() * 1000)),
+            b"_original_id": msg_id,
+            b"_original_stream": self._stream_key,
+            b"_error": error,
+            b"_retry_count": str(retry_count),
+            b"_failed_at": str(int(time.time() * 1000)),
         }
 
         await self._redis.xadd(self._dlq_key, dlq_data)
+        await self._redis.xack(self._stream_key, self._group_name, msg_id)
 
     async def get_status(self) -> dict[str, Any]:
         """Get consumer status as a dict."""
