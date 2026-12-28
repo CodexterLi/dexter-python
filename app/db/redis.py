@@ -5,6 +5,7 @@ Provides an async Redis client with pooled connections.
 """
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from redis import asyncio as aioredis
 from redis.asyncio import BlockingConnectionPool, ConnectionPool, SSLConnection
@@ -30,6 +31,24 @@ def _normalize_redis_url(url: str) -> str:
     return url
 
 
+def _pool_from_url(url: str, **options: Any) -> ConnectionPool:
+    """Build the pool from REDIS_URL; the error for a malformed one quotes nothing of it.
+
+    An unescaped "/", "#" or "?" in the password ends the server part early. The start of the password
+    is then taken for the host and port, which the errors of redis-py and the log would show.
+    """
+    try:
+        parts = urlsplit(url)
+        if parts.netloc and "@" in parts.path + parts.query + parts.fragment:
+            raise ValueError
+        return BlockingConnectionPool.from_url(url, **options)
+    except ValueError:
+        raise ValueError(
+            "REDIS_URL is malformed: expected redis://user:password@host:port/db (or rediss://, unix://), "
+            "with special characters percent-encoded (/ as %2F, # as %23, ? as %3F, @ as %40)"
+        ) from None
+
+
 def _create_pool() -> ConnectionPool:
     """Build the pool from REDIS_URL, or from the separate connection settings without one."""
     options: dict[str, Any] = {
@@ -44,7 +63,7 @@ def _create_pool() -> ConnectionPool:
         "timeout": POOL_WAIT_TIMEOUT_SECONDS,
     }
     if settings.REDIS_URL:
-        return BlockingConnectionPool.from_url(_normalize_redis_url(settings.REDIS_URL), **options)
+        return _pool_from_url(_normalize_redis_url(settings.REDIS_URL), **options)
 
     options |= {"host": settings.REDIS_HOST, "port": settings.REDIS_PORT}
     if settings.REDIS_PASSWORD:

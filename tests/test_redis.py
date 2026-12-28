@@ -1,10 +1,12 @@
-"""The kernel's Redis client: what happens when every pooled connection is in use, and what is logged on connecting."""
+"""The kernel's Redis client: a full connection pool, what is read from REDIS_URL, and what connecting logs."""
 
 import asyncio
 import contextlib
+import traceback
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
+from urllib.parse import unquote
 
 import fakeredis
 import pytest
@@ -132,6 +134,49 @@ async def test_commands_share_what_a_blocking_stream_read_leaves_of_the_pool(cli
 
     message_id = await client.xadd("jobs", {"kind": "example"})
     assert await consumer == [[b"jobs", [(message_id, {b"kind": b"example"})]]]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        *(
+            pytest.param(f"redis://:{start}{special}{end}@localhost:6379/0", id=f"{name}-{start}")
+            for name, special in {
+                "slash": "/",
+                "hash": "#",
+                "question-mark": "?",
+                "at-and-slash": "@cache/",
+                "not-a-url-character": "\u2100",
+            }.items()
+            # Digits pass for a port and are connected to; letters make the port invalid.
+            for start, end in (("4711", "zq9x"), ("zq9x", "4711"))
+        ),
+        pytest.param("redis://:4711[zq9x]@localhost:6379/0", id="brackets"),
+        pytest.param("unix://app:4711/zq9x@/run/redis.sock", id="unix-socket"),
+        pytest.param(":4711zq9x@localhost", id="no-scheme"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_malformed_url_is_refused_without_quoting_the_password(
+    monkeypatch: pytest.MonkeyPatch, log_lines: list[str], url: str
+) -> None:
+    monkeypatch.setattr(settings, "REDIS_URL", url)
+
+    with pytest.raises(ValueError, match="REDIS_URL is malformed") as refused:
+        await kernel_redis.init_redis()
+
+    shown = "".join([*traceback.format_exception(refused.value), *log_lines])
+    assert not any(part in shown for part in ("4711", "zq9x", "cache"))
+
+
+@pytest.mark.parametrize("password", ["p@ss", "p:ss", "p%2Fs%23s%3F"])
+def test_the_password_in_the_url_reaches_the_server(monkeypatch: pytest.MonkeyPatch, password: str) -> None:
+    monkeypatch.setattr(settings, "REDIS_URL", f"redis://app:{password}@cache.internal:6380/3")
+
+    options = kernel_redis._create_pool().connection_kwargs
+
+    assert options["password"] == unquote(password)
+    assert (options["username"], options["host"], options["port"], options["db"]) == ("app", "cache.internal", 6380, 3)
 
 
 @pytest.mark.parametrize(
