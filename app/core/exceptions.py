@@ -18,7 +18,7 @@ Every failure leaves the API in the same shape, Google's API error model
 """
 
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
+from fastapi.exceptions import RequestValidationError, ValidationException
 from fastapi.responses import JSONResponse
 from loguru import logger
 from pydantic import ValidationError
@@ -122,8 +122,11 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
     return error(message, status_code=exc.status_code, headers=exc.headers)
 
 
-def _validation_message(exc: RequestValidationError | ValidationError) -> str:
-    """Flatten validation errors into one readable line: "body.name: Field required; ..." """
+def validation_message(exc: ValidationException | ValidationError) -> str:
+    """Flatten validation errors into one readable line: "body.name: Field required; ..."
+
+    Unlike str(exc), it leaves out the values that were validated.
+    """
     parts = []
     for item in exc.errors():
         field = ".".join(str(loc) for loc in item.get("loc", []))
@@ -139,7 +142,7 @@ def _invalid_request(exc: RequestValidationError | ValidationError) -> JSONRespo
     backends: 400 with the INVALID_REQUEST reason and the offending fields in
     `message`, as the Go backends do. FastAPI's own default would be 422.
     """
-    return error(_validation_message(exc), reason=ErrorReason.INVALID_REQUEST)
+    return error(validation_message(exc), reason=ErrorReason.INVALID_REQUEST)
 
 
 async def validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
