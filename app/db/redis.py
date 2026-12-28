@@ -13,8 +13,9 @@ from app.config.settings import settings
 from app.core.logging import logger
 
 # How long a command waits for a connection while all of them are in use. A burst of requests gets
-# its turn within milliseconds; this runs out only when Redis stops answering and every connection is
-# held for REDIS_TIMEOUT, or when long blocking reads (queue consumers) occupy the whole pool.
+# its turn within milliseconds; this runs out when Redis stops answering and every connection is held
+# until its command times out (REDIS_TIMEOUT, and again for redis-py's retry), when long blocking
+# reads (queue consumers) occupy the whole pool, or when the load stays above what the pool can serve.
 # Callers that cannot wait this long bound the call themselves (the rate limiter, /health).
 POOL_WAIT_TIMEOUT_SECONDS = 2.0
 
