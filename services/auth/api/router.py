@@ -2,13 +2,13 @@
 Every route of the authentication service, assembled in one place
 
 Route modules only define route functions; GET /health is added by the kernel
-(app.http.factory.create_api) and the MCP endpoint by app.mcp() (services.auth.main).
+(app.api.factory.create_api) and the MCP endpoint by app.mcp() (services.auth.main).
 """
 
 from fastapi import APIRouter
 
-from app.http.dependencies import API_PREFIX, API_ROUTER_OPTIONS
-from app.http.routing import api_router as new_router
+from app.api.dependencies import API_PREFIX, API_ROUTER_OPTIONS
+from app.api.routing import api_router as new_router
 from services.auth.api.common import info_router, jwks_router
 from services.auth.api.oauth import router as oauth_router
 from services.auth.api.routes.router import router as routes_router

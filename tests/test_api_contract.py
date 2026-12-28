@@ -15,12 +15,12 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api import health as common_routes
+from app.api.routing import ContractRoute
 from app.core.errors import ErrorReason, Status, reason_for_http, status_for_http
 from app.core.exceptions import APIException, ConflictException, ForbiddenException
 from app.core.responses import ok, page_response
 from app.core.security.csrf import CrossOriginProtectionMiddleware
-from app.http import health as common_routes
-from app.http.routing import ContractRoute
 from services.auth.api.dependencies import get_auth_service, get_current_active_user
 from services.auth.api.mcp import MCP_PATH
 from services.auth.main import app

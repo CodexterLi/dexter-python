@@ -13,12 +13,12 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from starlette.routing import WebSocketRoute
 
+from app.api.dependencies import API_PREFIX, limit_api_requests
+from app.api.docs import SCALAR_DOCS_PATH, register_api_docs
+from app.api.routing import ContractRoute
 from app.config.settings import Settings as KernelSettings
 from app.core.request_id import RequestIDMiddleware
 from app.core.time import utc_now
-from app.http.dependencies import API_PREFIX, limit_api_requests
-from app.http.docs import SCALAR_DOCS_PATH, register_api_docs
-from app.http.routing import ContractRoute
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import DeclarativeBase
@@ -143,7 +143,7 @@ def test_api_and_worker_are_independent_entrypoints() -> None:
     for path in Path("app").rglob("*.py"):
         for line, name in _imports(path):
             target = tuple(name.split(".", 2)[:2])
-            if target in (("app", "http"), ("app", "worker")):
+            if target in (("app", "api"), ("app", "worker")):
                 assert path.parts[:2] == target, f"{path}:{line} must not import {name}"
 
 

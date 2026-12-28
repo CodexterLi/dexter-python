@@ -29,7 +29,7 @@
 
 `services/` 下新加的子目录没有特性文档提到时，`make docs-check` 会报。
 
-限流、接口约定和可观测性是共享内核 `app/` 里的机制，每个服务都用，代码主要在 `app/core/` 和 `app/http/`。后台任务的框架在 `app/worker/`（`scheduler.py` 管定时任务，`queue/` 管消息消费），具体的任务写在各服务的 `worker.py`。
+限流、接口约定和可观测性是共享内核 `app/` 里的机制，每个服务都用，代码主要在 `app/core/` 和 `app/api/`。后台任务的框架在 `app/worker/`（`scheduler.py` 管定时任务，`queue/` 管消息消费），具体的任务写在各服务的 `worker.py`。
 脚手架的代码在 scripts 里。 <!-- scaffold-only -->
 
 ## 每篇的固定骨架

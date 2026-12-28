@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Path, status
 
-from app.http.routing import api_router
+from app.api.routing import api_router
 from services.auth.api.dependencies import AuthServiceDep, CurrentUser
 from services.auth.schemas import (
     ApiKeyResponse,

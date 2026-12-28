@@ -1,7 +1,7 @@
 """
 Health check of a service
 
-Every service created with app.http.factory.create_api answers GET /health: load
+Every service created with app.api.factory.create_api answers GET /health: load
 balancers, container health checks and the frontends probe it directly.
 """
 
@@ -12,10 +12,10 @@ from typing import Literal
 from fastapi import Response, status
 from pydantic import BaseModel, Field
 
+from app.api.routing import api_router
 from app.core.logging import logger
 from app.db.postgres import check_db_health
 from app.db.redis import check_redis_health
-from app.http.routing import api_router
 
 # Bounds each probe so a hung dependency cannot stall the endpoint.
 HEALTH_CHECK_TIMEOUT_SECONDS = 2.0

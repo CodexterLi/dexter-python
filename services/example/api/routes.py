@@ -6,9 +6,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.http.auth import CurrentUserId
-from app.http.dependencies import API_PREFIX, API_ROUTER_OPTIONS
-from app.http.routing import api_router
+from app.api.auth import CurrentUserId
+from app.api.dependencies import API_PREFIX, API_ROUTER_OPTIONS
+from app.api.routing import api_router
 from services.example.config import settings
 
 # Every route of the service sits under a prefix of its own, which is how the

@@ -4,7 +4,7 @@ Wallet login endpoints
 
 from fastapi import Depends, HTTPException, Response, status
 
-from app.http.routing import api_router
+from app.api.routing import api_router
 from services.auth.api.dependencies import AuthServiceDep, limit_auth_requests
 from services.auth.schemas import (
     WalletLoginRequest,

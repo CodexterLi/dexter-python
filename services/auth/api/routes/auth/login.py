@@ -4,9 +4,9 @@ Login, logout, and token refresh
 
 from fastapi import Depends, HTTPException, Request, Response, status
 
+from app.api.auth import get_token_from_header
+from app.api.routing import api_router
 from app.core.exceptions import internal_exception_handler
-from app.http.auth import get_token_from_header
-from app.http.routing import api_router
 from services.auth.api.dependencies import AuthServiceDep, CurrentUser, limit_auth_requests
 from services.auth.schemas import LoginRequest, TokenResponse
 from services.auth.security import (

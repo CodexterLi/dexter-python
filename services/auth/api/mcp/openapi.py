@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI, status
 
-from app.http.dependencies import API_ROUTER_OPTIONS
+from app.api.dependencies import API_ROUTER_OPTIONS
 
 # Where the MCP endpoint is served. A system path like /health: it sits outside the versioned prefix.
 MCP_PATH = "/mcp"
@@ -57,5 +57,5 @@ def document_endpoint(app: FastAPI, *, oauth_enabled: bool) -> None:
         schema["paths"][MCP_PATH] = {"post": operation}
         return schema
 
-    # Set on the instance, as app.http.docs does: mypy refuses an assignment to a method.
+    # Set on the instance, as app.api.docs does: mypy refuses an assignment to a method.
     vars(app)["openapi"] = openapi_with_mcp

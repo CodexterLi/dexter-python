@@ -15,10 +15,10 @@ from redis.asyncio import ConnectionPool, Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.requests import Request
 
+from app.api import dependencies
 from app.config.settings import settings
 from app.db import redis as kernel_redis
 from app.db.redis_keys import RateLimitKeys
-from app.http import dependencies
 
 POOL_SIZE = 2
 

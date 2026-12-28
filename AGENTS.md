@@ -52,7 +52,7 @@ Lint and formatting use `uvx ruff`, not `uv run ruff`; ruff is not a project run
 
 `app/` is the **shared kernel** (import prefix `app.*`) and holds no business; business lives in `services/<service>/` (import prefix `services.*`). Each service's API process (`main.py`) and worker process (`worker.py`) use the same image and are deployed separately. For the full picture see `docs/architecture.md`.
 
-- `app/http/`: the HTTP building blocks every service's API is assembled from, with no business routes: the `create_api()` factory (middleware, error handling, `/health`, docs pages), the current user `CurrentUserId` (`auth.py`), rate limit and paging dependencies, the router constructor `api_router()`.
+- `app/api/`: the HTTP building blocks every service's API is assembled from, with no business routes: the `create_api()` factory (middleware, error handling, `/health`, docs pages), the current user `CurrentUserId` (`auth.py`), rate limit and paging dependencies, the router constructor `api_router()`.
 - `app/worker/`: the `create_worker()` factory, `create_task_app()` (Procrastinate), the `queue/` Redis Streams consumer framework.
 - `app/core/`: cross-cutting mechanisms (errors, rate limiting, request ID, logging, tracing, time; `security/` token verification, CSRF, encryption); `app/db/`: connections and `redis_keys/`; `app/config/settings.py` is the single list of kernel settings, and a service's own settings live in `services/<service>/config.py`.
 - `services/auth/`: the auth service, the only token issuer. `api/` (`routes/`, `mcp/`, `oauth/`), `services/`, `repositories/`, `models/`, `schemas/`, `security/`, `migrations/versions/`.
@@ -63,7 +63,7 @@ Core patterns: all I/O is async; FastAPI `Depends()` injects the DB session, aut
 
 ## Layering rules
 
-Red lines guarded by `tests/test_architecture.py`: `app/` never imports `services/`; services never import each other; `app/core/time.py` stays stdlib-only; `app.http` and `app.worker` never import each other; a service's API (`main.py`, `api/`) and worker (`worker.py`) never import each other or get imported by lower layers. Services do not query each other's tables: synchronous calls go over HTTP, asynchronous ones over Redis Streams. A new project starts with a single business service and splits only when needed.
+Red lines guarded by `tests/test_architecture.py`: `app/` never imports `services/`; services never import each other; `app/core/time.py` stays stdlib-only; `app.api` and `app.worker` never import each other; a service's API (`main.py`, `api/`) and worker (`worker.py`) never import each other or get imported by lower layers. Services do not query each other's tables: synchronous calls go over HTTP, asynchronous ones over Redis Streams. A new project starts with a single business service and splits only when needed.
 
 Inside a service, dependencies flow downward along `API / Worker → (Application / UseCase) → Service → Repository → Model / Infrastructure` (runtime import boundaries guarded by `tests/test_architecture.py`; details in `docs/architecture.md` §4):
 
@@ -84,10 +84,10 @@ UseCases are introduced when needed, not in advance; **never create empty direct
 - **Wallet login**: the message layout is fixed byte for byte and matches the test vectors in `contract.yaml`; never change a character or accept a client-assembled message.
 - **Passkey**: `PASSKEY_RP_ID` cannot change after launch (orphans all passkeys); verification failure reasons go to logs only.
 - **MCP**: the endpoint is FastAPI's `app.mcp()` (FastMCP). FastAPI dependencies, authentication and rate limiting included, **do not apply to it**: `services/auth/api/mcp/auth.py` does both, never call `app.mcp()` without it. Tools take the authenticated user from `CallerDep` and **never read the user from arguments**; tool dependencies use FastMCP's `Depends`, a parameter declared with FastAPI's is offered to the agent as an argument; renaming a tool breaks agents; `/mcp` rejects browser session tokens. Do not add CSP `form-action` to the OAuth consent page (`docs/features/MCP/`).
-- **Responses**: create routers with `app.http.routing.api_router()`, never plain `APIRouter()` (`tests/test_architecture.py`, `tests/test_api_contract.py`); return data directly, page with `page_response(...)`; omit `None` fields (never `null`, nor say "null means…" in descriptions).
+- **Responses**: create routers with `app.api.routing.api_router()`, never plain `APIRouter()` (`tests/test_architecture.py`, `tests/test_api_contract.py`); return data directly, page with `page_response(...)`; omit `None` fields (never `null`, nor say "null means…" in descriptions).
 - **Errors**: raise `app.core.exceptions` subclasses or domain exceptions with a fixed `ErrorReason` (`app/core/errors.py`, UPPER_SNAKE_CASE, never renamed or reused; the 7 generic reasons keep their exact meaning) and specifics in `message`; never assemble error bodies in routes, raise bare `ValueError`, or match exception strings. Validation failures are 400 / `INVALID_REQUEST`, not 422 (`docs/features/接口约定/01-错误与响应.md`).
 - **Request ID and tracing**: `RequestIDMiddleware` is outermost on every service (`tests/test_architecture.py`); never assemble trace/request IDs by hand; span names/attributes carry no request body, headers, query string, SQL params, Redis keys/values, or exception messages (`docs/features/可观测性/01-请求ID与链路追踪.md`).
-- `GET /health` is installed on every service by `create_api()`, and its response shape does not change; when adding a dependency, add a probe in `app/http/health.py`.
+- `GET /health` is installed on every service by `create_api()`, and its response shape does not change; when adding a dependency, add a probe in `app/api/health.py`.
 - Public error messages and logs must not leak passwords, JWTs, API secrets, TOTP secrets, private keys, connection details, SQL or third-party tokens.
 
 The general conventions callers see (prefix, authentication methods, error body and reason table, paging, rate limiting, CSRF) are in `docs/api/README.md`.

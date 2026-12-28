@@ -21,6 +21,7 @@ from opentelemetry import trace
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.dependencies import limit_api_requests
 from app.core.exceptions import (
     APIException,
     api_exception_handler,
@@ -29,7 +30,6 @@ from app.core.exceptions import (
 )
 from app.core.tracing import record_exception
 from app.db.postgres import get_db
-from app.http.dependencies import limit_api_requests
 from services.auth.api.dependencies import (
     get_auth_service,
     get_current_user_from_api_key,

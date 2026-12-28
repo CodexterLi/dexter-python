@@ -7,7 +7,7 @@ server. The one issuer of the deployment's tokens.
 Run with: make dev (http://localhost:8000).
 """
 
-from app.http.factory import create_api
+from app.api.factory import create_api
 from services.auth.api.dependencies import get_oauth_config
 from services.auth.api.mcp import add_mcp
 from services.auth.api.router import build_api_router

@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from app.api import factory as main
 from app.config.settings import SECRET_KEY_PLACEHOLDER, Settings, require_secret_key, settings
-from app.http import factory as main
 from app.worker import factory as worker
 from services.auth.api.dependencies import get_oauth_config
 from services.auth.config import settings as auth_settings
