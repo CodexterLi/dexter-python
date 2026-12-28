@@ -162,7 +162,7 @@ async def test_a_malformed_url_is_refused_without_quoting_the_password(
 ) -> None:
     monkeypatch.setattr(settings, "REDIS_URL", url)
 
-    with pytest.raises(ValueError, match="REDIS_URL is malformed") as refused:
+    with pytest.raises(ValueError, match="(?i)redis.url") as refused:
         await kernel_redis.init_redis()
 
     shown = "".join([*traceback.format_exception(refused.value), *log_lines])

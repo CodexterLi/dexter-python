@@ -10,6 +10,7 @@ Provides the async SQLAlchemy engine and session factory, including:
 The schema is not created here: Alembic owns it (migrations/, `make migrate`).
 """
 
+import re
 import urllib.parse
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -57,10 +58,13 @@ def _parse_database_url(url: str) -> URL:
     Of the special characters a password may contain, only an unescaped "@" is ambiguous: it ends the
     credentials, and what follows would be taken for the host and shown in connection errors.
     """
+    # A URL read from a file ends in a line break, which would become part of the database name or sslmode.
+    scheme, separator, rest = re.sub(r"[\t\r\n]", "", url).strip().partition("://")
+    credentials = re.match(r"[^:/]*(:[^@]*)?@", rest)  # where make_url() sees them
     try:
-        if url.count("@") > 1:
+        if "@" in rest[credentials.end() if credentials else 0 :]:
             raise ValueError
-        return make_url(url)
+        return make_url(f"{scheme.lower()}{separator}{rest}")
     except (ValueError, ArgumentError):
         raise ValueError(
             "DATABASE_URL is malformed: expected postgresql://user:password@host:port/name, "
@@ -82,13 +86,16 @@ def _requires_ssl() -> bool:
         return True
     if settings.DATABASE_URL:
         sslmode = _parse_database_url(settings.DATABASE_URL).normalized_query.get("sslmode", ("",))[0]
-        return sslmode in {"require", "verify-ca", "verify-full"}
+        # A fragment has no meaning here; it must not turn TLS off.
+        return sslmode.partition("#")[0] in {"require", "verify-ca", "verify-full"}
     return bool(settings.DB_HOST and settings.DB_HOST.endswith(".neon.tech"))
 
 
 def get_psycopg_conninfo() -> str:
     """Return the libpq connection string of the same database, for psycopg (Procrastinate)."""
     conninfo = make_url(get_database_url()).set(drivername="postgresql").render_as_string(hide_password=False)
+    # SQLAlchemy leaves spaces as they are; libpq refuses them, with an error that quotes the password.
+    conninfo = conninfo.replace(" ", "%20")
     return f"{conninfo}?sslmode=require" if _requires_ssl() else conninfo
 
 

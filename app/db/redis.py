@@ -39,14 +39,16 @@ def _pool_from_url(url: str, **options: Any) -> ConnectionPool:
     """
     try:
         parts = urlsplit(url)
-        if parts.netloc and "@" in parts.path + parts.query + parts.fragment:
-            raise ValueError
-        return BlockingConnectionPool.from_url(url, **options)
+        _port = parts.port  # raises for anything but a port number
+        malformed = bool(parts.netloc) and "@" in parts.path + parts.query + parts.fragment
     except ValueError:
+        malformed = True
+    if malformed:
         raise ValueError(
             "REDIS_URL is malformed: expected redis://user:password@host:port/db (or rediss://, unix://), "
             "with special characters percent-encoded (/ as %2F, # as %23, ? as %3F, @ as %40)"
-        ) from None
+        )
+    return BlockingConnectionPool.from_url(url, **options)
 
 
 def _create_pool() -> ConnectionPool:
