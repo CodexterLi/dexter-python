@@ -221,7 +221,7 @@ class StreamConsumer(ABC):
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"[{self.stream_name}] Consumer loop error: {e}", exc_info=True)
+                logger.opt(exception=e).error(f"[{self.stream_name}] Consumer loop error: {e}")
                 await asyncio.sleep(1)
 
         logger.debug(f"[{self.stream_name}] Consumer loop stopped")
@@ -273,7 +273,7 @@ class StreamConsumer(ABC):
                 await self._handle_message(msg_id, msg_data, retry_count=retry_count)
 
         except Exception as e:
-            logger.error(f"[{self.stream_name}] Failed to claim pending: {e}", exc_info=True)
+            logger.opt(exception=e).error(f"[{self.stream_name}] Failed to claim pending: {e}")
 
     async def _handle_message(
         self,
