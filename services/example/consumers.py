@@ -79,24 +79,22 @@ class ExampleConsumer(StreamConsumer):
 
         Returns:
             True on success (message is ACKed), False on failure (retried).
+
+        An exception counts as a failure too. Let it through: the base class logs its type and place,
+        and keeps its text, which can quote the message, out of the log.
         """
         logger.info(f"[{self.stream_name}] Processing message: {message.id}")
         logger.debug(f"[{self.stream_name}] Message data: {message.data}")
 
-        try:
-            # TODO: implement your business logic here
-            # For example:
-            # async with self._session_factory() as session:
-            #     # perform database operations
-            #     await session.commit()
+        # TODO: implement your business logic here
+        # For example:
+        # async with self._session_factory() as session:
+        #     # perform database operations
+        #     await session.commit()
 
-            # Example: print the message contents
-            for key, value in message.data.items():
-                logger.debug(f"  {key}: {value}")
+        # Example: print the message contents
+        for key, value in message.data.items():
+            logger.debug(f"  {key}: {value}")
 
-            logger.info(f"[{self.stream_name}] Message {message.id} processed successfully")
-            return True
-
-        except Exception as e:
-            logger.error(f"[{self.stream_name}] Failed to process message {message.id}: {e}")
-            return False
+        logger.info(f"[{self.stream_name}] Message {message.id} processed successfully")
+        return True
