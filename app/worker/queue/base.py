@@ -17,11 +17,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+import traceback
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
-from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 
 from app.core.logging import logger
 from app.core.tracing import TRACE_HEADER, record_exception, start_span, untraced
@@ -198,8 +199,13 @@ class StreamConsumer(ABC):
         # Handle pending messages first (restart recovery)
         await self._claim_pending()
 
+        group_lost = False
         while self._running:
             try:
+                if group_lost:
+                    await self._ensure_group()
+                    group_lost = False
+
                 # Read new messages from the Stream. Polling is kept out of the traces:
                 # it would record one span per poll, around the clock.
                 with untraced():
@@ -224,6 +230,8 @@ class StreamConsumer(ABC):
                 break
             except Exception as e:
                 logger.opt(exception=e).error(f"[{self.stream_name}] Consumer loop error: {e}")
+                # The group goes with the data when Redis is flushed or comes back empty.
+                group_lost = "NOGROUP" in str(e)
                 await asyncio.sleep(1)
 
         logger.debug(f"[{self.stream_name}] Consumer loop stopped")
@@ -284,10 +292,22 @@ class StreamConsumer(ABC):
         *,
         retry_count: int = 0,
     ) -> None:
-        """Decode a raw message (bytes keys/values) and dispatch it to process()."""
+        """Process one message, then ACK it, leave it pending or move it to the DLQ.
+
+        Raises only when the consumer is being stopped. If Redis does not take the outcome, the message
+        stays pending and the ones after it still get their turn.
+        """
         if isinstance(msg_id, bytes):
             msg_id = msg_id.decode("utf-8")
+        try:
+            await self._process_and_settle(msg_id, msg_data, retry_count)
+        except Exception as e:
+            logger.opt(exception=e).error(
+                f"[{self.stream_name}] Could not record the outcome of message {msg_id}, left pending: {e}"
+            )
 
+    async def _process_and_settle(self, msg_id: str, msg_data: dict[Any, Any], retry_count: int) -> None:
+        """Decode a raw message (bytes keys/values), dispatch it to process() and record the outcome in Redis."""
         decoded_data: dict[str, str] = {}
         try:
             for k, v in msg_data.items():
@@ -295,7 +315,7 @@ class StreamConsumer(ABC):
                 value = v.decode("utf-8") if isinstance(v, bytes) else v
                 decoded_data[key] = value
         except UnicodeDecodeError as e:
-            # No retry can decode it. Left pending, it would stop every restart at this message.
+            # No retry can decode it. Left pending, it would come back on every restart.
             await self._move_to_dlq(msg_id, msg_data, str(e), retry_count)
             logger.error(f"[{self.stream_name}] Message {msg_id} is not valid UTF-8, moved to DLQ: {e}")
             return
@@ -320,26 +340,37 @@ class StreamConsumer(ABC):
             },
             traceparent=decoded_data.get(TRACE_HEADER),
         ) as span:
-            error: str | None = None
+            error = await self._run_process(message, span)
+            # Outside the try block of process(): an error of Redis says nothing about the message,
+            # which may have been handled, so it must not count as a failure to process it.
             try:
-                success = await self.process(message)
-
-                if success:
+                if error is None:
                     await self._redis.xack(self._stream_key, self._group_name, msg_id)
                     logger.debug(f"[{self.stream_name}] Message {msg_id} processed and ACKed")
                 else:
-                    span.set_status(Status(StatusCode.ERROR))
-                    await self._handle_failure(message, "Process returned False")
-
+                    await self._handle_failure(message, error)
             except Exception as e:
                 record_exception(span, e)
-                logger.error(f"[{self.stream_name}] Failed to process message {msg_id}: {e}")
-                error = str(e)
+                raise
 
-            # Outside the except block: an error raised here would otherwise carry the first one along,
-            # whose text can quote the message, into the traceback the consumer loop logs.
-            if error is not None:
-                await self._handle_failure(message, error)
+    async def _run_process(self, message: StreamMessage, span: Span) -> str | None:
+        """Run process(); returns what went wrong, or None when the message was handled."""
+        try:
+            if await self.process(message):
+                return None
+            span.set_status(Status(StatusCode.ERROR))
+            return "Process returned False"
+        except (Exception, asyncio.CancelledError) as e:
+            task = asyncio.current_task()
+            if isinstance(e, asyncio.CancelledError) and task is not None and task.cancelling():
+                raise  # the consumer is being stopped; otherwise something process() awaited was cancelled
+            record_exception(span, e)
+            # Not the exception's message, which can quote the queue message; the DLQ keeps it.
+            logger.error(
+                f"[{self.stream_name}] Failed to process message {message.id}: {type(e).__qualname__}\n"
+                f"{''.join(traceback.format_tb(e.__traceback__)).rstrip()}"
+            )
+            return str(e) or type(e).__qualname__
 
     async def _handle_failure(self, message: StreamMessage, error: str) -> None:
         """Move to the DLQ after max retries; otherwise leave pending for restart recovery."""
@@ -363,7 +394,7 @@ class StreamConsumer(ABC):
         dlq_data |= {
             b"_original_id": msg_id,
             b"_original_stream": self._stream_key,
-            b"_error": error,
+            b"_error": error.encode(errors="backslashreplace"),  # may hold what UTF-8 cannot, a lone surrogate
             b"_retry_count": str(retry_count),
             b"_failed_at": str(int(time.time() * 1000)),
         }
