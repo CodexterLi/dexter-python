@@ -49,6 +49,22 @@ def test_the_password_in_the_url_reaches_the_server(
     }
 
 
+@pytest.mark.parametrize("password", ["s3 cret", "s3+cret", "s3%20cret", "p@ss/w:rd#?&=[é]"])
+def test_the_password_setting_reaches_the_server_as_it_is(monkeypatch: pytest.MonkeyPatch, password: str) -> None:
+    for name, value in {
+        "DATABASE_URL": None,
+        "DB_USER": "app",
+        "DB_PASSWORD": password,
+        "DB_HOST": "db.internal",
+        "DB_PORT": 6432,
+        "DB_NAME": "shop",
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+
+    assert make_url(postgres.get_database_url()).password == password
+    assert conninfo_to_dict(postgres.get_psycopg_conninfo())["password"] == password
+
+
 @pytest.mark.parametrize(
     "url",
     [
