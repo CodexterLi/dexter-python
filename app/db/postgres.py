@@ -44,7 +44,8 @@ def get_database_url() -> str:
     if not (settings.DB_USER and password and settings.DB_HOST and settings.DB_PORT and settings.DB_NAME):
         raise ValueError("Incomplete database config; check env vars: DB_USER, DB_PASSWORD, DB_HOST, DB_PORT, DB_NAME")
 
-    encoded_password = urllib.parse.quote_plus(password, encoding="utf-8")
+    # Not quote_plus(): nothing decodes its "+" for a space in this part of a URL.
+    encoded_password = urllib.parse.quote(password, safe="")
 
     return (
         f"postgresql+asyncpg://{settings.DB_USER}:{encoded_password}"
