@@ -137,6 +137,8 @@ class _Scripted(StreamConsumer):
             task = asyncio.create_task(asyncio.sleep(0))
             task.cancel()
             await task
+        if action == "raise what UTF-8 cannot encode":
+            raise ValueError("cannot read \udcff")
         if action == "wait":
             await asyncio.Event().wait()
         return action != "fail"
@@ -158,16 +160,30 @@ class _Scripted(StreamConsumer):
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_task_inside_process_fails_the_message_and_not_the_consumer(
-    redis: fakeredis.FakeAsyncRedis,
+@pytest.mark.parametrize("delivered_before", [False, True], ids=["new", "pending"])
+@pytest.mark.parametrize(
+    ("action", "error"),
+    [
+        ("await a cancelled task", b"CancelledError"),
+        ("raise what UTF-8 cannot encode", b"cannot read \\udcff"),
+    ],
+)
+async def test_whatever_process_raises_fails_the_message_and_not_the_consumer(
+    redis: fakeredis.FakeAsyncRedis, action: str, error: bytes, delivered_before: bool
 ) -> None:
     consumer = _Scripted(redis)
+    consumer.claim_idle_ms = 0
+    if delivered_before:  # left behind by a worker that is gone
+        await redis.xadd(consumer._stream_key, {"do": action})
+        await redis.xgroup_create(consumer._stream_key, consumer._group_name, id="0")
+        await redis.xreadgroup(consumer._group_name, "gone", {consumer._stream_key: ">"})
+        await consumer.run("last")
+    else:
+        await consumer.run(action, "last")
 
-    await consumer.run("await a cancelled task", "last")
-
-    assert await consumer.dead() == [b"await a cancelled task"]
+    assert await consumer.dead() == [action.encode()]
     [(_, fields)] = await redis.xrange(consumer._dlq_key)
-    assert fields[b"_error"] == b"CancelledError"
+    assert fields[b"_error"] == error
 
 
 @pytest.mark.asyncio

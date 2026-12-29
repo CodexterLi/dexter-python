@@ -141,7 +141,7 @@ def record_exception(span: Span, exc: BaseException) -> None:
     An exception message routinely quotes what the code was working on (SQL
     parameters, a token, a URL with credentials), and spans leave the process.
     The complete error is in the log, under the same trace ID; for a queue message,
-    which it may quote, only in the dead-letter queue.
+    which it may quote, only in the dead-letter queue once retries are used up.
     """
     error_type = _type_name(exc)
     span.add_event(

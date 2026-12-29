@@ -394,7 +394,7 @@ class StreamConsumer(ABC):
         dlq_data |= {
             b"_original_id": msg_id,
             b"_original_stream": self._stream_key,
-            b"_error": error,
+            b"_error": error.encode(errors="backslashreplace"),  # may hold what UTF-8 cannot, a lone surrogate
             b"_retry_count": str(retry_count),
             b"_failed_at": str(int(time.time() * 1000)),
         }
