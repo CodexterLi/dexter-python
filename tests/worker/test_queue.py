@@ -1,4 +1,4 @@
-"""The Redis Streams consumer loop when Redis answers with an error or a message cannot be read."""
+"""The Redis Streams consumer when something fails: Redis, a message that cannot be read, or process()."""
 
 import asyncio
 import traceback
@@ -8,6 +8,7 @@ from typing import Any
 import fakeredis
 import pytest
 from loguru import logger
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import ResponseError
 
 from app.worker.queue.base import StreamConsumer, StreamMessage
@@ -90,12 +91,9 @@ async def test_the_consumer_survives_an_error_with_braces_in_its_text(
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("_no_pause_after_an_error")
-async def test_the_loop_error_does_not_quote_the_message_whose_failure_could_not_be_handled(
+async def test_the_log_does_not_quote_a_message_that_failed(
     redis: fakeredis.FakeAsyncRedis, errors: asyncio.Queue[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Raised while the first error is being handled, the second would carry it along, and the
-    # traceback of the loop error would print the text of both.
     async def refuse(*args: Any, **options: Any) -> Any:
         raise ResponseError("the dead-letter queue is full")
 
@@ -106,13 +104,127 @@ async def test_the_loop_error_does_not_quote_the_message_whose_failure_could_not
     await consumer.start()
     try:
         async with asyncio.timeout(2):
-            await errors.get()  # the failure of process()
-            loop_error = await errors.get()
+            failure = await errors.get()
+            # Raised while the first error is being handled, this one would carry it along, and its
+            # traceback would print the text of both.
+            unsettled = await errors.get()
     finally:
         await consumer.stop()
 
-    assert loop_error["message"] == "[rejecting] Consumer loop error: the dead-letter queue is full"
-    assert "4111" not in "".join(traceback.format_exception(loop_error["exception"].value))
+    assert "Failed to process message" in failure["message"]
+    assert "ValueError" in failure["message"]
+    assert "in process" in failure["message"]  # where it was raised
+    assert "left pending: the dead-letter queue is full" in unsettled["message"]
+    logged = [failure["message"], unsettled["message"], *traceback.format_exception(unsettled["exception"].value)]
+    assert "4111" not in "".join(logged)
+
+
+class _Scripted(StreamConsumer):
+    """Does with each message what its "do" field says; gives up on the first attempt."""
+
+    stream_name = "scripted"
+    block_ms = 10
+    max_retries = 0
+
+    def __init__(self, redis: fakeredis.FakeAsyncRedis) -> None:
+        super().__init__(redis)
+        self.handled: asyncio.Queue[str] = asyncio.Queue()
+
+    async def process(self, message: StreamMessage) -> bool:
+        action = message.data["do"]
+        self.handled.put_nowait(action)
+        if action == "await a cancelled task":
+            task = asyncio.create_task(asyncio.sleep(0))
+            task.cancel()
+            await task
+        if action == "wait":
+            await asyncio.Event().wait()
+        return action != "fail"
+
+    async def run(self, *actions: str) -> None:
+        """Consume one message per action, and stop once the last one was started."""
+        for action in actions:
+            await self._redis.xadd(self._stream_key, {"do": action})
+        await self.start()
+        try:
+            async with asyncio.timeout(2):
+                while await self.handled.get() != actions[-1]:
+                    pass
+        finally:
+            await self.stop()
+
+    async def dead(self) -> list[bytes]:
+        return [fields[b"do"] for _, fields in await self._redis.xrange(self._dlq_key)]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_task_inside_process_fails_the_message_and_not_the_consumer(
+    redis: fakeredis.FakeAsyncRedis,
+) -> None:
+    consumer = _Scripted(redis)
+
+    await consumer.run("await a cancelled task", "last")
+
+    assert await consumer.dead() == [b"await a cancelled task"]
+    [(_, fields)] = await redis.xrange(consumer._dlq_key)
+    assert fields[b"_error"] == b"CancelledError"
+
+
+@pytest.mark.asyncio
+async def test_a_message_being_processed_when_the_consumer_stops_stays_pending(
+    redis: fakeredis.FakeAsyncRedis, errors: asyncio.Queue[Any]
+) -> None:
+    consumer = _Scripted(redis)
+
+    await consumer.run("wait")
+
+    assert await consumer.dead() == []
+    assert (await redis.xpending(consumer._stream_key, consumer._group_name))["pending"] == 1
+    assert errors.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "dead"), [("succeed", []), ("fail", [b"fail"])])
+async def test_a_failed_ack_does_not_count_as_a_failure_to_process(
+    redis: fakeredis.FakeAsyncRedis,
+    errors: asyncio.Queue[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    dead: list[bytes],
+) -> None:
+    acknowledge = redis.xack
+
+    async def fail_once(*args: Any) -> Any:
+        monkeypatch.setattr(redis, "xack", acknowledge)
+        raise RedisConnectionError("connection lost")
+
+    monkeypatch.setattr(redis, "xack", fail_once)
+    consumer = _Scripted(redis)
+
+    await consumer.run(action, "last")  # the rest of the batch gets its turn
+
+    assert await consumer.dead() == dead
+    assert (await redis.xpending(consumer._stream_key, consumer._group_name))["pending"] >= 1
+    assert "left pending: connection lost" in errors.get_nowait()["message"]
+    assert errors.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_no_pause_after_an_error")
+async def test_a_consumer_group_lost_with_the_data_of_redis_is_created_again(redis: fakeredis.FakeAsyncRedis) -> None:
+    consumer = _Inbox(redis)
+    await consumer.start()
+    try:
+        async with asyncio.timeout(2):
+            await redis.xadd(consumer._stream_key, {"order": "7"})
+            await consumer.handled.get()
+            await redis.flushall()
+            await redis.xadd(consumer._stream_key, {"order": "8"})
+            handled = await consumer.handled.get()
+    finally:
+        await consumer.stop()
+
+    assert handled == {"order": "8"}
 
 
 @pytest.mark.asyncio
